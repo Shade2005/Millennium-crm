@@ -11,17 +11,18 @@ export async function GET() {
 
   const isAdmin = auth.advisor.role === "admin";
 
-  const allLeads = isAdmin
-    ? await db.select().from(leads).orderBy(desc(leads.createdAt))
-    : await db
-        .select()
-        .from(leads)
-        .where(eq(leads.assignedAdvisorId, auth.advisor.id))
-        .orderBy(desc(leads.createdAt));
-
-  const allAdvisors = isAdmin ? await db.select().from(advisors) : [];
-  const allCampaigns = isAdmin ? await db.select().from(campaigns) : [];
-  const allDocs = await db.select().from(leadDocuments);
+  const [allLeads, allAdvisors, allCampaigns, allDocs] = await Promise.all([
+    isAdmin
+      ? db.select().from(leads).orderBy(desc(leads.createdAt))
+      : db
+          .select()
+          .from(leads)
+          .where(eq(leads.assignedAdvisorId, auth.advisor.id))
+          .orderBy(desc(leads.createdAt)),
+    isAdmin ? db.select().from(advisors) : Promise.resolve([]),
+    isAdmin ? db.select().from(campaigns) : Promise.resolve([]),
+    db.select().from(leadDocuments),
+  ]);
 
   const now = Date.now();
   const todayEnd = new Date();

@@ -39,26 +39,35 @@ export async function GET(req: NextRequest) {
   const search = (sp.get("search") || "").trim().toLowerCase();
   const slaFilter = sp.get("sla");
 
-  // Strict RBAC: Sales Advisors only query their own assigned leads
-  const allLeads = isAdmin
-    ? await db.select().from(leads).orderBy(desc(leads.createdAt))
-    : await db
-        .select()
-        .from(leads)
-        .where(eq(leads.assignedAdvisorId, auth.advisor.id))
-        .orderBy(desc(leads.createdAt));
-
-  const allAdvisors = await db
-    .select({
-      id: advisors.id,
-      name: advisors.name,
-      title: advisors.title,
-      avatarColor: advisors.avatarColor,
-    })
-    .from(advisors);
+  // Strict RBAC + parallel queries in 1 round-trip
+  const [allLeads, allAdvisors, allDocs, allActivities] = await Promise.all([
+    isAdmin
+      ? db.select().from(leads).orderBy(desc(leads.createdAt))
+      : db
+          .select()
+          .from(leads)
+          .where(eq(leads.assignedAdvisorId, auth.advisor.id))
+          .orderBy(desc(leads.createdAt)),
+    db
+      .select({
+        id: advisors.id,
+        name: advisors.name,
+        title: advisors.title,
+        avatarColor: advisors.avatarColor,
+      })
+      .from(advisors),
+    db.select().from(leadDocuments),
+    db
+      .select({
+        leadId: activities.leadId,
+        body: activities.body,
+        type: activities.type,
+        createdAt: activities.createdAt,
+      })
+      .from(activities)
+      .orderBy(desc(activities.createdAt)),
+  ]);
   const advisorMap = new Map(allAdvisors.map((a) => [a.id, a]));
-
-  const allDocs = await db.select().from(leadDocuments);
   const docSummaryMap = new Map<
     number,
     { total: number; verified: number; missing: number; expiringSoon: boolean }
@@ -85,16 +94,6 @@ export async function GET(req: NextRequest) {
     }
     docSummaryMap.set(doc.leadId, cur);
   }
-
-  const allActivities = await db
-    .select({
-      leadId: activities.leadId,
-      body: activities.body,
-      type: activities.type,
-      createdAt: activities.createdAt,
-    })
-    .from(activities)
-    .orderBy(desc(activities.createdAt));
 
   const activityMetaMap = new Map<
     number,

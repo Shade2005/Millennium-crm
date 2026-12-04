@@ -39,9 +39,9 @@ export async function GET(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const advisor = lead.assignedAdvisorId
-    ? (
-        await db
+  const [advisorRows, docs, timeline] = await Promise.all([
+    lead.assignedAdvisorId
+      ? db
           .select({
             id: advisors.id,
             name: advisors.name,
@@ -51,30 +51,30 @@ export async function GET(
           .from(advisors)
           .where(eq(advisors.id, lead.assignedAdvisorId))
           .limit(1)
-      )[0] ?? null
-    : null;
+      : Promise.resolve([]),
+    db
+      .select()
+      .from(leadDocuments)
+      .where(eq(leadDocuments.leadId, leadId))
+      .orderBy(leadDocuments.id),
+    db
+      .select({
+        id: activities.id,
+        leadId: activities.leadId,
+        advisorId: activities.advisorId,
+        advisorName: advisors.name,
+        type: activities.type,
+        direction: activities.direction,
+        body: activities.body,
+        createdAt: activities.createdAt,
+      })
+      .from(activities)
+      .leftJoin(advisors, eq(activities.advisorId, advisors.id))
+      .where(eq(activities.leadId, leadId))
+      .orderBy(desc(activities.createdAt)),
+  ]);
 
-  const docs = await db
-    .select()
-    .from(leadDocuments)
-    .where(eq(leadDocuments.leadId, leadId))
-    .orderBy(leadDocuments.id);
-
-  const timeline = await db
-    .select({
-      id: activities.id,
-      leadId: activities.leadId,
-      advisorId: activities.advisorId,
-      advisorName: advisors.name,
-      type: activities.type,
-      direction: activities.direction,
-      body: activities.body,
-      createdAt: activities.createdAt,
-    })
-    .from(activities)
-    .leftJoin(advisors, eq(activities.advisorId, advisors.id))
-    .where(eq(activities.leadId, leadId))
-    .orderBy(desc(activities.createdAt));
+  const advisor = advisorRows[0] ?? null;
 
   return NextResponse.json({
     lead: { ...lead, advisor },

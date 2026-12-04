@@ -8,12 +8,10 @@ import { isRetainerOrLater } from "@/lib/domain";
 export async function GET() {
   const auth = await requireAdmin();
   if (auth.error) return auth.error;
-  const allCampaigns = await db
-    .select()
-    .from(campaigns)
-    .orderBy(desc(campaigns.spendAed), campaigns.id);
-
-  const allLeads = await db.select().from(leads);
+  const [allCampaigns, allLeads] = await Promise.all([
+    db.select().from(campaigns).orderBy(desc(campaigns.spendAed), campaigns.id),
+    db.select().from(leads),
+  ]);
 
   const enriched = allCampaigns.map((camp) => {
     const matchedLeads = allLeads.filter(

@@ -67,6 +67,9 @@ function initials(name: string): string {
     .join("");
 }
 
+let cachedUser: AdvisorDTO | null = null;
+let cachedAdvisors: AdvisorDTO[] = [];
+
 export function AppShell({
   children,
   serviceCounts,
@@ -78,15 +81,25 @@ export function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [currentUser, setCurrentUser] = useState<AdvisorDTO | null>(null);
-  const [advisors, setAdvisors] = useState<AdvisorDTO[]>([]);
-  const [authChecked, setAuthChecked] = useState(false);
+  const [currentUser, setCurrentUser] = useState<AdvisorDTO | null>(cachedUser);
+  const [advisors, setAdvisors] = useState<AdvisorDTO[]>(cachedAdvisors);
+  const [authChecked, setAuthChecked] = useState(Boolean(cachedUser));
 
   useEffect(() => {
     let active = true;
+    if (cachedUser) {
+      if (requireAdminPage && cachedUser.role !== "admin") {
+        router.replace("/");
+        return;
+      }
+      onUserLoaded?.(cachedUser);
+    }
+
     fetch("/api/auth/me")
       .then(async (res) => {
         if (res.status === 401) {
+          cachedUser = null;
+          cachedAdvisors = [];
           router.replace("/login");
           return null;
         }
@@ -96,9 +109,12 @@ export function AppShell({
       .then(async (user) => {
         if (!active) return;
         if (!user) {
+          cachedUser = null;
+          cachedAdvisors = [];
           router.replace("/login");
           return;
         }
+        cachedUser = user;
         if (requireAdminPage && user.role !== "admin") {
           router.replace("/");
           return;
@@ -107,11 +123,12 @@ export function AppShell({
         setAuthChecked(true);
         onUserLoaded?.(user);
 
-        if (user.role === "admin") {
+        if (user.role === "admin" && cachedAdvisors.length === 0) {
           const advRes = await fetch("/api/advisors");
           if (advRes.ok && active) {
             const advData = await advRes.json();
-            setAdvisors(advData.advisors ?? []);
+            cachedAdvisors = advData.advisors ?? [];
+            setAdvisors(cachedAdvisors);
           }
         }
       })
@@ -125,6 +142,8 @@ export function AppShell({
   }, [requireAdminPage, router, onUserLoaded]);
 
   async function handleLogout() {
+    cachedUser = null;
+    cachedAdvisors = [];
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/login");
   }
