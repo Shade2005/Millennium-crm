@@ -59,6 +59,8 @@ export default function OverviewPage() {
   const [tableService, setTableService] = useState<ServiceKey | "ALL">("ALL");
   const [selectedLeadId, setSelectedLeadId] = useState<number | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [currentUser, setCurrentUser] = useState<AdvisorDTO | null>(null);
+  const isAdmin = currentUser?.role === "admin";
 
   const loadAll = useCallback(async () => {
     const [dRes, lRes, aRes] = await Promise.all([
@@ -103,6 +105,7 @@ export default function OverviewPage() {
       serviceCounts={serviceCounts}
       untouchedCount={untouchedCount}
       overdueCount={overdueCount}
+      onUserLoaded={setCurrentUser}
     >
       <div className="mx-auto max-w-[1440px] px-6 py-6">
         {/* Page Header (zero greeting headline per unslop) */}
@@ -169,15 +172,19 @@ export default function OverviewPage() {
             <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5">
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="text-[16px] font-semibold">
-                  Retainer revenue vs Meta ad spend
+                  {isAdmin
+                    ? "Retainer revenue vs Meta ad spend"
+                    : "Your retainer revenue by service"}
                 </h2>
-                <Link
-                  href="/campaigns"
-                  className="inline-flex items-center gap-1 text-[13px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                >
-                  Campaign ROI
-                  <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.5} />
-                </Link>
+                {isAdmin && (
+                  <Link
+                    href="/campaigns"
+                    className="inline-flex items-center gap-1 text-[13px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  >
+                    Campaign ROI
+                    <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  </Link>
+                )}
               </div>
               <RevenueSpendChart data={dashboard?.serviceBreakdown ?? []} />
             </section>
@@ -323,29 +330,31 @@ export default function OverviewPage() {
               </div>
             </section>
 
-            <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5">
-              <h2 className="mb-4 text-[16px] font-semibold">Advisor performance</h2>
-              <div className="space-y-3">
-                {(dashboard?.leaderboard ?? []).map((adv) => (
-                  <div
-                    key={adv.id}
-                    className="flex items-center justify-between gap-3 border-b border-[var(--border-hairline)] pb-3 last:border-0 last:pb-0"
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate text-[14px] font-medium text-[var(--text-primary)]">
-                        {adv.name}
+            {isAdmin && (
+              <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5">
+                <h2 className="mb-4 text-[16px] font-semibold">Advisor performance</h2>
+                <div className="space-y-3">
+                  {(dashboard?.leaderboard ?? []).map((adv) => (
+                    <div
+                      key={adv.id}
+                      className="flex items-center justify-between gap-3 border-b border-[var(--border-hairline)] pb-3 last:border-0 last:pb-0"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-[14px] font-medium text-[var(--text-primary)]">
+                          {adv.name}
+                        </div>
+                        <div className="text-[12px] text-[var(--text-muted)] tabular-nums">
+                          {adv.leadCount} cases · {adv.avgResponseMins}m avg first response
+                        </div>
                       </div>
-                      <div className="text-[12px] text-[var(--text-muted)] tabular-nums">
-                        {adv.leadCount} cases · {adv.avgResponseMins}m avg first response
+                      <div className="tabular-nums shrink-0 text-[14px] font-semibold text-[var(--text-primary)]">
+                        {formatAed(adv.closedAed)}
                       </div>
                     </div>
-                    <div className="tabular-nums shrink-0 text-[14px] font-semibold text-[var(--text-primary)]">
-                      {formatAed(adv.closedAed)}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         </div>
       </div>
@@ -358,6 +367,7 @@ export default function OverviewPage() {
       <LeadDetailDrawer
         leadId={selectedLeadId}
         advisors={advisors}
+        isAdmin={isAdmin}
         onClose={() => setSelectedLeadId(null)}
         onUpdated={loadAll}
       />

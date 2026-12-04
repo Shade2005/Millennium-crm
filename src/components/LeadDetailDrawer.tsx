@@ -31,6 +31,7 @@ import type {
 interface LeadDetailDrawerProps {
   leadId: number | null;
   advisors: AdvisorDTO[];
+  isAdmin?: boolean;
   onClose: () => void;
   onUpdated: () => void;
 }
@@ -38,6 +39,7 @@ interface LeadDetailDrawerProps {
 export function LeadDetailDrawer({
   leadId,
   advisors,
+  isAdmin = false,
   onClose,
   onUpdated,
 }: LeadDetailDrawerProps) {
@@ -295,24 +297,30 @@ export function LeadDetailDrawer({
                     <label className="mb-1 block text-[12px] text-[var(--text-muted)]">
                       Assigned advisor
                     </label>
-                    <select
-                      value={lead.assignedAdvisorId ?? ""}
-                      onChange={(e) =>
-                        patchLead({
-                          assignedAdvisorId: e.target.value
-                            ? Number(e.target.value)
-                            : null,
-                        })
-                      }
-                      className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px] font-medium"
-                    >
-                      <option value="">Unassigned</option>
-                      {advisors.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name}
-                        </option>
-                      ))}
-                    </select>
+                    {isAdmin ? (
+                      <select
+                        value={lead.assignedAdvisorId ?? ""}
+                        onChange={(e) =>
+                          patchLead({
+                            assignedAdvisorId: e.target.value
+                              ? Number(e.target.value)
+                              : null,
+                          })
+                        }
+                        className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px] font-medium"
+                      >
+                        <option value="">Unassigned</option>
+                        {advisors.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px] font-medium text-[var(--text-secondary)]">
+                        {lead.advisor?.name || "Assigned to you"}
+                      </div>
+                    )}
                   </div>
 
                   <div>
@@ -623,9 +631,27 @@ export function LeadDetailDrawer({
             )}
           </div>
 
-          <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-6 py-3 text-[12px] text-[var(--text-muted)] tabular-nums">
-            Case #{lead.id} · Value {formatAed(lead.dealValueAed)} · Collected{" "}
-            {formatAed(lead.retainerPaidAed)}
+          <div className="flex items-center justify-between border-t border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-6 py-3 text-[12px] text-[var(--text-muted)] tabular-nums">
+            <span>
+              Case #{lead.id} · Value {formatAed(lead.dealValueAed)} · Collected{" "}
+              {formatAed(lead.retainerPaidAed)}
+            </span>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!window.confirm(`Delete case #${lead.id} (${lead.fullName})?`)) {
+                    return;
+                  }
+                  await fetch(`/api/leads/${lead.id}`, { method: "DELETE" });
+                  onUpdated();
+                  onClose();
+                }}
+                className="font-medium text-[var(--status-danger)] hover:underline"
+              >
+                Delete case
+              </button>
+            )}
           </div>
         </div>
       )}

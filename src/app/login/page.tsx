@@ -10,8 +10,8 @@ export default function LoginPage() {
   const formRef = useRef<HTMLFormElement>(null);
   useAriaValidationSync(formRef, true);
 
-  const [email, setEmail] = useState("kusum@millenniumadvisoryservices.com");
-  const [password, setPassword] = useState("Millennium2026!");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -53,7 +53,7 @@ export default function LoginPage() {
               Millennium Advisory
             </h1>
             <p className="text-[13px] text-[var(--text-muted)]">
-              Mobility CRM workspace
+              Sign in to your CRM workspace
             </p>
           </div>
         </div>
@@ -75,6 +75,7 @@ export default function LoginPage() {
               type="email"
               required
               autoComplete="email"
+              placeholder="name@millenniumadvisoryservices.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               data-error="login-email-err"
@@ -95,6 +96,7 @@ export default function LoginPage() {
               type="password"
               required
               autoComplete="current-password"
+              placeholder="Enter password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               data-error="login-pass-err"

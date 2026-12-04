@@ -3,6 +3,7 @@ import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { advisors, routingRules } from "@/db/schema";
+import { requireAdmin } from "@/lib/auth";
 
 const createRuleSchema = z.object({
   service: z.string().min(1),
@@ -17,6 +18,9 @@ const patchRuleSchema = z.object({
 });
 
 export async function GET() {
+  const auth = await requireAdmin();
+  if (auth.error) return auth.error;
+
   const rows = await db
     .select({
       id: routingRules.id,
@@ -35,6 +39,9 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireAdmin();
+  if (auth.error) return auth.error;
+
   const body = await req.json();
   const parsed = createRuleSchema.safeParse(body);
   if (!parsed.success) {
@@ -46,6 +53,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  const auth = await requireAdmin();
+  if (auth.error) return auth.error;
+
   const body = await req.json();
   const parsed = patchRuleSchema.safeParse(body);
   if (!parsed.success) {
@@ -62,6 +72,9 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const auth = await requireAdmin();
+  if (auth.error) return auth.error;
+
   const idParam = req.nextUrl.searchParams.get("id");
   const id = Number(idParam);
   if (!id) {

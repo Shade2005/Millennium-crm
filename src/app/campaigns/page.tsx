@@ -81,7 +81,7 @@ export default function CampaignsPage() {
   );
 
   return (
-    <AppShell>
+    <AppShell requireAdminPage>
       <div className="mx-auto max-w-[1400px] px-6 py-6">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
           <div>

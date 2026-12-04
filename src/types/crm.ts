@@ -15,6 +15,7 @@ export interface AdvisorDTO {
   languages: string[];
   services: ServiceKey[];
   avatarColor: string;
+  active?: boolean;
 }
 
 export interface LeadSummaryDTO {

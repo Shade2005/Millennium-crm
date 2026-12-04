@@ -17,7 +17,6 @@ import {
   Menu,
   X,
   LogOut,
-  ChevronDown,
 } from "lucide-react";
 import type { AdvisorDTO } from "@/types/crm";
 import type { ServiceKey } from "@/lib/domain";
@@ -27,15 +26,29 @@ interface AppShellProps {
   serviceCounts?: Partial<Record<ServiceKey, number>>;
   untouchedCount?: number;
   overdueCount?: number;
+  requireAdminPage?: boolean;
+  onUserLoaded?: (user: AdvisorDTO) => void;
 }
 
 const PRIMARY_NAV = [
-  { href: "/", label: "Overview", icon: LayoutDashboard },
-  { href: "/pipeline", label: "Pipeline", icon: KanbanSquare },
-  { href: "/inbox", label: "Inbox", icon: MessageSquare, badgeKey: "untouched" as const },
-  { href: "/tasks", label: "Follow-ups", icon: CheckSquare, badgeKey: "overdue" as const },
-  { href: "/campaigns", label: "Campaigns", icon: BarChart3 },
-  { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/", label: "Overview", icon: LayoutDashboard, adminOnly: false },
+  { href: "/pipeline", label: "Pipeline", icon: KanbanSquare, adminOnly: false },
+  {
+    href: "/inbox",
+    label: "Inbox",
+    icon: MessageSquare,
+    badgeKey: "untouched" as const,
+    adminOnly: false,
+  },
+  {
+    href: "/tasks",
+    label: "Follow-ups",
+    icon: CheckSquare,
+    badgeKey: "overdue" as const,
+    adminOnly: false,
+  },
+  { href: "/campaigns", label: "Campaigns", icon: BarChart3, adminOnly: true },
+  { href: "/settings", label: "Settings", icon: Settings, adminOnly: true },
 ];
 
 const SERVICE_NAV: { key: ServiceKey; label: string; icon: React.ElementType }[] = [
@@ -59,48 +72,65 @@ export function AppShell({
   serviceCounts,
   untouchedCount = 0,
   overdueCount = 0,
+  requireAdminPage = false,
+  onUserLoaded,
 }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [currentUser, setCurrentUser] = useState<AdvisorDTO | null>(null);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>([]);
-  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      fetch("/api/auth/me").then((r) => r.json()),
-      fetch("/api/advisors").then((r) => r.json()),
-    ])
-      .then(([meData, advData]) => {
-        if (!active) return;
-        setCurrentUser(meData.advisor ?? null);
-        setAdvisors(advData.advisors ?? []);
+    fetch("/api/auth/me")
+      .then(async (res) => {
+        if (res.status === 401) {
+          router.replace("/login");
+          return null;
+        }
+        const data = await res.json();
+        return data.advisor as AdvisorDTO | null;
       })
-      .catch(() => {});
+      .then(async (user) => {
+        if (!active) return;
+        if (!user) {
+          router.replace("/login");
+          return;
+        }
+        if (requireAdminPage && user.role !== "admin") {
+          router.replace("/");
+          return;
+        }
+        setCurrentUser(user);
+        setAuthChecked(true);
+        onUserLoaded?.(user);
+
+        if (user.role === "admin") {
+          const advRes = await fetch("/api/advisors");
+          if (advRes.ok && active) {
+            const advData = await advRes.json();
+            setAdvisors(advData.advisors ?? []);
+          }
+        }
+      })
+      .catch(() => {
+        if (active) router.replace("/login");
+      });
+
     return () => {
       active = false;
     };
-  }, []);
-
-  async function handleSwitchUser(advisorId: number) {
-    setSwitcherOpen(false);
-    await fetch("/api/auth/switch-demo", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ advisorId }),
-    });
-    const res = await fetch("/api/auth/me");
-    const data = await res.json();
-    setCurrentUser(data.advisor ?? null);
-    router.refresh();
-  }
+  }, [requireAdminPage, router, onUserLoaded]);
 
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/login");
   }
+
+  const isAdmin = currentUser?.role === "admin";
+  const visibleNav = PRIMARY_NAV.filter((item) => !item.adminOnly || isAdmin);
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between bg-[var(--bg-canvas)] px-4 py-5">
@@ -127,7 +157,7 @@ export function AppShell({
 
         {/* Primary navigation */}
         <nav aria-label="Main navigation" className="space-y-1">
-          {PRIMARY_NAV.map((item) => {
+          {visibleNav.map((item) => {
             const Icon = item.icon;
             const isActive =
               item.href === "/"
@@ -161,7 +191,7 @@ export function AppShell({
                   <span>{item.label}</span>
                 </span>
                 {badge > 0 && (
-                  <span className="tabular-nums text-[13px] text-[var(--accent)] font-medium">
+                  <span className="tabular-nums text-[13px] font-medium text-[var(--accent)]">
                     {badge}
                   </span>
                 )}
@@ -170,7 +200,7 @@ export function AppShell({
           })}
         </nav>
 
-        {/* Services (mirrors Reference 1 Projects list) */}
+        {/* Services */}
         <div className="space-y-1.5">
           <div className="px-2.5 text-[13px] font-medium text-[var(--text-muted)]">
             Services
@@ -201,91 +231,68 @@ export function AppShell({
           </div>
         </div>
 
-        {/* Team Members (mirrors Reference 1 Members list) */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between px-2.5">
-            <span className="text-[13px] font-medium text-[var(--text-muted)]">
-              Advisors
-            </span>
-            <Link
-              href="/settings"
-              className="text-[13px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-            >
-              Rules
-            </Link>
-          </div>
-          <div className="space-y-1.5 px-1">
-            {advisors.slice(0, 5).map((adv) => (
+        {/* Team Members (Admin only) */}
+        {isAdmin && advisors.length > 0 && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between px-2.5">
+              <span className="text-[13px] font-medium text-[var(--text-muted)]">
+                Team
+              </span>
               <Link
-                key={adv.id}
-                href={`/pipeline?advisorId=${adv.id}`}
-                onClick={() => setMobileOpen(false)}
-                className="flex items-center gap-2.5 rounded-lg px-1.5 py-1.5 transition-[background-color] duration-150 hover:bg-[var(--bg-subtle)]"
+                href="/settings"
+                className="text-[13px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
-                <span
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-medium text-white"
-                  style={{ backgroundColor: adv.avatarColor }}
-                >
-                  {initials(adv.name)}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[13px] font-medium text-[var(--text-primary)]">
-                    {adv.name}
-                  </div>
-                  <div className="truncate text-[12px] text-[var(--text-muted)]">
-                    {adv.title}
-                  </div>
-                </div>
+                Manage
               </Link>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Active user + quick demo role switcher */}
-      <div className="relative border-t border-[var(--border-hairline)] pt-3">
-        {switcherOpen && (
-          <div className="absolute bottom-14 left-0 right-0 z-30 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-1.5 shadow-lg">
-            <div className="px-2 py-1 text-[12px] font-medium text-[var(--text-muted)]">
-              Switch workspace view
             </div>
-            {advisors.map((adv) => (
-              <button
-                key={adv.id}
-                type="button"
-                onClick={() => handleSwitchUser(adv.id)}
-                className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-[var(--bg-subtle)] ${
-                  currentUser?.id === adv.id
-                    ? "bg-[var(--bg-band)] font-medium text-[var(--text-primary)]"
-                    : "text-[var(--text-secondary)]"
-                }`}
-              >
-                <span className="truncate">{adv.name}</span>
-                <span className="text-[12px] text-[var(--text-muted)]">{adv.role}</span>
-              </button>
-            ))}
+            <div className="space-y-1.5 px-1">
+              {advisors.slice(0, 6).map((adv) => (
+                <Link
+                  key={adv.id}
+                  href={`/pipeline?advisorId=${adv.id}`}
+                  onClick={() => setMobileOpen(false)}
+                  className="flex items-center gap-2.5 rounded-lg px-1.5 py-1.5 transition-[background-color] duration-150 hover:bg-[var(--bg-subtle)]"
+                >
+                  <span
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-medium text-white"
+                    style={{ backgroundColor: adv.avatarColor }}
+                  >
+                    {initials(adv.name)}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                      {adv.name}
+                    </div>
+                    <div className="truncate text-[12px] text-[var(--text-muted)]">
+                      {adv.role === "admin" ? "Admin" : adv.title}
+                    </div>
+                  </div>
+                </Link>
+              ))}
+            </div>
           </div>
         )}
+      </div>
 
+      {/* Signed-in user footer */}
+      <div className="border-t border-[var(--border-hairline)] pt-3">
         <div className="flex items-center justify-between gap-2 px-1">
-          <button
-            type="button"
-            onClick={() => setSwitcherOpen((v) => !v)}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-lg p-1 text-left hover:bg-[var(--bg-subtle)]"
-          >
+          <div className="flex min-w-0 flex-1 items-center gap-2 p-1">
             <span
               className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-medium text-white"
               style={{ backgroundColor: currentUser?.avatarColor || "#181817" }}
             >
-              {initials(currentUser?.name || "KS")}
+              {initials(currentUser?.name || "U")}
             </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13px] font-medium text-[var(--text-primary)]">
-                {currentUser?.name || "Kusum Sharma"}
-              </span>
-            </span>
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={1.5} />
-          </button>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                {currentUser?.name || "Loading..."}
+              </div>
+              <div className="truncate text-[12px] text-[var(--text-muted)]">
+                {currentUser?.role === "admin" ? "Admin" : "Sales Advisor"}
+              </div>
+            </div>
+          </div>
           <button
             type="button"
             onClick={handleLogout}
@@ -299,6 +306,14 @@ export function AppShell({
       </div>
     </div>
   );
+
+  if (!authChecked) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-[var(--bg-canvas)] text-[14px] text-[var(--text-muted)]">
+        Checking session...
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-dvh w-full bg-[var(--bg-canvas)]">

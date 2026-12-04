@@ -47,6 +47,8 @@ function PipelineContent() {
   const [selectedLeadId, setSelectedLeadId] = useState<number | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [dragLeadId, setDragLeadId] = useState<number | null>(null);
+  const [currentUser, setCurrentUser] = useState<AdvisorDTO | null>(null);
+  const isAdmin = currentUser?.role === "admin";
 
   useEffect(() => {
     const srv = searchParams.get("service") as ServiceKey | null;
@@ -127,7 +129,11 @@ function PipelineContent() {
   const untouchedCount = leads.filter((l) => !l.firstContactedAt).length;
 
   return (
-    <AppShell serviceCounts={serviceCounts} untouchedCount={untouchedCount}>
+    <AppShell
+      serviceCounts={serviceCounts}
+      untouchedCount={untouchedCount}
+      onUserLoaded={setCurrentUser}
+    >
       <div className="flex flex-col">
         {/* Top Utility Bar (matches Reference 1) */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-6 py-3.5">
@@ -178,19 +184,21 @@ function PipelineContent() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <select
-              value={advisorId}
-              onChange={(e) => setAdvisorId(e.target.value)}
-              aria-label="Filter by advisor"
-              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px] text-[var(--text-secondary)]"
-            >
-              <option value="ALL">All advisors</option>
-              {advisors.map((a) => (
-                <option key={a.id} value={String(a.id)}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
+            {isAdmin && (
+              <select
+                value={advisorId}
+                onChange={(e) => setAdvisorId(e.target.value)}
+                aria-label="Filter by advisor"
+                className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px] text-[var(--text-secondary)]"
+              >
+                <option value="ALL">All advisors</option>
+                {advisors.map((a) => (
+                  <option key={a.id} value={String(a.id)}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <div className="flex rounded-lg bg-[var(--bg-subtle)] p-1">
               <button
@@ -473,6 +481,7 @@ function PipelineContent() {
       <LeadDetailDrawer
         leadId={selectedLeadId}
         advisors={advisors}
+        isAdmin={isAdmin}
         onClose={() => setSelectedLeadId(null)}
         onUpdated={loadData}
       />

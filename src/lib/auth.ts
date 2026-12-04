@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
+import { NextResponse } from "next/server";
 import { eq, gt, and } from "drizzle-orm";
 import { db } from "@/db";
 import { advisors, sessions } from "@/db/schema";
@@ -16,6 +17,7 @@ export type PublicAdvisor = {
   languages: string[];
   services: string[];
   avatarColor: string;
+  active: boolean;
 };
 
 function hashToken(raw: string): string {
@@ -40,31 +42,10 @@ export async function createSession(advisorId: number): Promise<string> {
 export async function getSessionAdvisor(): Promise<PublicAdvisor | null> {
   const cookieStore = await cookies();
   const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  if (!rawToken) return null;
 
-  if (rawToken) {
-    const tokenHash = hashToken(rawToken);
-    const rows = await db
-      .select({
-        id: advisors.id,
-        name: advisors.name,
-        email: advisors.email,
-        role: advisors.role,
-        title: advisors.title,
-        languages: advisors.languages,
-        services: advisors.services,
-        avatarColor: advisors.avatarColor,
-      })
-      .from(sessions)
-      .innerJoin(advisors, eq(sessions.advisorId, advisors.id))
-      .where(and(eq(sessions.tokenHash, tokenHash), gt(sessions.expiresAt, new Date())))
-      .limit(1);
-
-    if (rows[0]) return rows[0];
-  }
-
-  // Fallback for initial demo workspace view: default to Kusum Sharma (Admin)
-  // while still supporting explicit sign-in / user switching via /login or sidebar.
-  const [defaultAdmin] = await db
+  const tokenHash = hashToken(rawToken);
+  const rows = await db
     .select({
       id: advisors.id,
       name: advisors.name,
@@ -74,16 +55,52 @@ export async function getSessionAdvisor(): Promise<PublicAdvisor | null> {
       languages: advisors.languages,
       services: advisors.services,
       avatarColor: advisors.avatarColor,
+      active: advisors.active,
     })
-    .from(advisors)
-    .where(eq(advisors.active, true))
-    .orderBy(advisors.id)
+    .from(sessions)
+    .innerJoin(advisors, eq(sessions.advisorId, advisors.id))
+    .where(
+      and(
+        eq(sessions.tokenHash, tokenHash),
+        gt(sessions.expiresAt, new Date()),
+        eq(advisors.active, true)
+      )
+    )
     .limit(1);
 
-  return defaultAdmin ?? null;
+  return rows[0] ?? null;
+}
+
+export async function requireAuth(): Promise<
+  { advisor: PublicAdvisor; error?: never } | { advisor?: never; error: NextResponse }
+> {
+  const advisor = await getSessionAdvisor();
+  if (!advisor) {
+    return {
+      error: NextResponse.json({ error: "Authentication required." }, { status: 401 }),
+    };
+  }
+  return { advisor };
+}
+
+export async function requireAdmin(): Promise<
+  { advisor: PublicAdvisor; error?: never } | { advisor?: never; error: NextResponse }
+> {
+  const res = await requireAuth();
+  if (res.error) return res;
+  if (res.advisor.role !== "admin") {
+    return {
+      error: NextResponse.json({ error: "Admin access required." }, { status: 403 }),
+    };
+  }
+  return res;
 }
 
 export async function revokeSession(rawToken: string): Promise<void> {
   const tokenHash = hashToken(rawToken);
   await db.delete(sessions).where(eq(sessions.tokenHash, tokenHash));
+}
+
+export async function revokeAllSessionsForAdvisor(advisorId: number): Promise<void> {
+  await db.delete(sessions).where(eq(sessions.advisorId, advisorId));
 }

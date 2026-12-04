@@ -3,6 +3,7 @@ import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { activities, advisors, leadDocuments, leads } from "@/db/schema";
+import { requireAuth } from "@/lib/auth";
 import { createLeadWithDefaults } from "@/lib/lead-service";
 import type { LeadSource, ServiceKey } from "@/lib/domain";
 
@@ -27,17 +28,25 @@ const createLeadSchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
+  const auth = await requireAuth();
+  if (auth.error) return auth.error;
+
+  const isAdmin = auth.advisor.role === "admin";
   const sp = req.nextUrl.searchParams;
   const serviceFilter = sp.get("service") as ServiceKey | "ALL" | null;
   const advisorFilter = sp.get("advisorId");
   const sourceFilter = sp.get("source") as LeadSource | "ALL" | null;
   const search = (sp.get("search") || "").trim().toLowerCase();
-  const slaFilter = sp.get("sla"); // "breach" | "all"
+  const slaFilter = sp.get("sla");
 
-  const allLeads = await db
-    .select()
-    .from(leads)
-    .orderBy(desc(leads.createdAt));
+  // Strict RBAC: Sales Advisors only query their own assigned leads
+  const allLeads = isAdmin
+    ? await db.select().from(leads).orderBy(desc(leads.createdAt))
+    : await db
+        .select()
+        .from(leads)
+        .where(eq(leads.assignedAdvisorId, auth.advisor.id))
+        .orderBy(desc(leads.createdAt));
 
   const allAdvisors = await db
     .select({
@@ -142,7 +151,7 @@ export async function GET(req: NextRequest) {
       if (serviceFilter && serviceFilter !== "ALL" && l.service !== serviceFilter) {
         return false;
       }
-      if (advisorFilter && advisorFilter !== "ALL") {
+      if (isAdmin && advisorFilter && advisorFilter !== "ALL") {
         if (String(l.assignedAdvisorId) !== advisorFilter) return false;
       }
       if (sourceFilter && sourceFilter !== "ALL" && l.source !== sourceFilter) {
@@ -171,6 +180,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireAuth();
+  if (auth.error) return auth.error;
+
   try {
     const body = await req.json();
     const parsed = createLeadSchema.safeParse(body);
@@ -181,7 +193,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const created = await createLeadWithDefaults(parsed.data);
+    // Sales Advisors always own leads they manually create
+    const input =
+      auth.advisor.role === "admin"
+        ? parsed.data
+        : { ...parsed.data, assignedAdvisorId: auth.advisor.id };
+
+    const created = await createLeadWithDefaults(input);
     return NextResponse.json({ lead: created }, { status: 201 });
   } catch (error) {
     console.error("Create lead error:", error);

@@ -1,10 +1,20 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Trash2, Plus, Send, CheckCircle2 } from "lucide-react";
+import {
+  Trash2,
+  Plus,
+  Send,
+  CheckCircle2,
+  Pencil,
+  X,
+  AlertCircle,
+  UserPlus,
+} from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { LANGUAGES, SERVICE_LIST, SERVICES, type ServiceKey } from "@/lib/domain";
+import { useDialogLightDismiss } from "@/lib/validation";
 import type { AdvisorDTO } from "@/types/crm";
 
 interface RoutingRuleRow {
@@ -18,13 +28,38 @@ interface RoutingRuleRow {
 }
 
 export default function SettingsPage() {
+  const [currentUser, setCurrentUser] = useState<AdvisorDTO | null>(null);
   const [rules, setRules] = useState<RoutingRuleRow[]>([]);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>([]);
 
-  // New rule state
+  // Team member modal state (Add or Edit)
+  const [memberModalOpen, setMemberModalOpen] = useState(false);
+  const [editingMember, setEditingMember] = useState<AdvisorDTO | null>(null);
+  const [mName, setMName] = useState("");
+  const [mEmail, setMEmail] = useState("");
+  const [mPassword, setMPassword] = useState("");
+  const [mRole, setMRole] = useState<"admin" | "advisor">("advisor");
+  const [mTitle, setMTitle] = useState("Sales Advisor");
+  const [mLanguages, setMLanguages] = useState<string[]>(["English"]);
+  const [mServices, setMServices] = useState<ServiceKey[]>([
+    "STUDY",
+    "WORK",
+    "IMMIGRATION",
+    "VISIT",
+  ]);
+  const [mActive, setMActive] = useState(true);
+  const [mError, setMError] = useState("");
+  const [mSaving, setMSaving] = useState(false);
+
+  const memberDialogRef = useRef<HTMLDialogElement>(null);
+  useDialogLightDismiss(memberDialogRef, memberModalOpen, () =>
+    setMemberModalOpen(false)
+  );
+
+  // New routing rule state
   const [ruleService, setRuleService] = useState("STUDY");
   const [ruleLang, setRuleLang] = useState("English");
-  const [ruleAdvisorId, setRuleAdvisorId] = useState<number>(3);
+  const [ruleAdvisorId, setRuleAdvisorId] = useState<number>(0);
 
   // Live webhook simulator state
   const [simChannel, setSimChannel] = useState<"meta" | "whatsapp" | "instagram">("whatsapp");
@@ -39,23 +74,141 @@ export default function SettingsPage() {
   const loadAll = useCallback(async () => {
     const [rRes, aRes] = await Promise.all([
       fetch("/api/routing-rules"),
-      fetch("/api/advisors"),
+      fetch("/api/advisors?includeInactive=true"),
     ]);
+    if (!rRes.ok || !aRes.ok) return;
     const [rJson, aJson] = await Promise.all([rRes.json(), aRes.json()]);
     setRules(rJson.rules ?? []);
     const advs: AdvisorDTO[] = aJson.advisors ?? [];
     setAdvisors(advs);
-    if (advs.length > 0 && !advs.some((a) => a.id === ruleAdvisorId)) {
-      setRuleAdvisorId(advs[0].id);
-    }
-  }, [ruleAdvisorId]);
+    setRuleAdvisorId((prev) =>
+      prev && advs.some((a) => a.id === prev) ? prev : advs[0]?.id ?? 0
+    );
+  }, []);
 
   useEffect(() => {
     loadAll();
   }, [loadAll]);
 
+  function openAddMember() {
+    setEditingMember(null);
+    setMName("");
+    setMEmail("");
+    setMPassword("");
+    setMRole("advisor");
+    setMTitle("Sales Advisor");
+    setMLanguages(["English"]);
+    setMServices(["STUDY", "WORK", "IMMIGRATION", "VISIT"]);
+    setMActive(true);
+    setMError("");
+    setMemberModalOpen(true);
+  }
+
+  function openEditMember(member: AdvisorDTO) {
+    setEditingMember(member);
+    setMName(member.name);
+    setMEmail(member.email);
+    setMPassword("");
+    setMRole(member.role === "admin" ? "admin" : "advisor");
+    setMTitle(member.title);
+    setMLanguages(member.languages.length > 0 ? member.languages : ["English"]);
+    setMServices(
+      member.services.length > 0
+        ? member.services
+        : ["STUDY", "WORK", "IMMIGRATION", "VISIT"]
+    );
+    setMActive(member.active !== false);
+    setMError("");
+    setMemberModalOpen(true);
+  }
+
+  function toggleLang(lang: string) {
+    setMLanguages((prev) =>
+      prev.includes(lang)
+        ? prev.length > 1
+          ? prev.filter((x) => x !== lang)
+          : prev
+        : [...prev, lang]
+    );
+  }
+
+  function toggleService(srv: ServiceKey) {
+    setMServices((prev) =>
+      prev.includes(srv)
+        ? prev.length > 1
+          ? prev.filter((x) => x !== srv)
+          : prev
+        : [...prev, srv]
+    );
+  }
+
+  async function handleSaveMember(e: React.FormEvent) {
+    e.preventDefault();
+    setMError("");
+    setMSaving(true);
+    try {
+      const payload: Record<string, unknown> = {
+        name: mName,
+        email: mEmail,
+        role: mRole,
+        title: mTitle,
+        languages: mLanguages,
+        services: mServices,
+      };
+      if (editingMember) {
+        payload.active = mActive;
+        if (mPassword.trim()) payload.password = mPassword.trim();
+        const res = await fetch(`/api/advisors/${editingMember.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setMError(data.error || "Could not update user.");
+          return;
+        }
+      } else {
+        payload.password = mPassword;
+        const res = await fetch("/api/advisors", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setMError(data.error || "Could not create user.");
+          return;
+        }
+      }
+
+      setMemberModalOpen(false);
+      await loadAll();
+    } finally {
+      setMSaving(false);
+    }
+  }
+
+  async function handleDeleteMember(member: AdvisorDTO) {
+    if (
+      !window.confirm(
+        `Delete ${member.name} (${member.email})? Their assigned leads will be unassigned.`
+      )
+    ) {
+      return;
+    }
+    const res = await fetch(`/api/advisors/${member.id}`, { method: "DELETE" });
+    if (!res.ok) {
+      const data = await res.json();
+      window.alert(data.error || "Could not delete user.");
+      return;
+    }
+    loadAll();
+  }
+
   async function handleAddRule(e: React.FormEvent) {
     e.preventDefault();
+    if (!ruleAdvisorId) return;
     await fetch("/api/routing-rules", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -120,16 +273,119 @@ export default function SettingsPage() {
   }
 
   return (
-    <AppShell>
+    <AppShell requireAdminPage onUserLoaded={setCurrentUser}>
       <div className="mx-auto max-w-[1200px] space-y-6 px-6 py-6">
         <div>
           <h1 className="text-[24px] font-semibold tracking-[-0.02em]">
-            Routing, team & webhooks
+            Team, routing & webhooks
           </h1>
           <p className="text-[13px] text-[var(--text-muted)]">
-            Configure language-based lead assignment and live Meta / WhatsApp / Instagram webhooks
+            Manage Admins and Sales Advisors, configure language routing, and connect live lead webhooks
           </p>
         </div>
+
+        {/* Team & User Management (Admin CRUD) */}
+        <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-[16px] font-semibold">Team & user roles</h2>
+              <p className="text-[13px] text-[var(--text-muted)]">
+                Admins have full access across all leads, campaigns, and team settings. Sales Advisors only see their own assigned leads.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openAddMember}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--bg-obsidian)] px-3.5 py-2 text-[13px] font-medium text-white hover:opacity-90"
+            >
+              <UserPlus className="h-4 w-4" strokeWidth={1.5} />
+              Add team member
+            </button>
+          </div>
+
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="Team members table"
+            className="table-wrapper"
+          >
+            <table>
+              <thead>
+                <tr className="border-b border-[var(--border-hairline)] text-[13px] text-[var(--text-muted)]">
+                  <th className="py-2.5 pr-4 font-medium">Member</th>
+                  <th className="py-2.5 px-3 font-medium">Role</th>
+                  <th className="py-2.5 px-3 font-medium">Languages</th>
+                  <th className="py-2.5 px-3 font-medium">Status</th>
+                  <th className="py-2.5 pl-3 text-right font-medium">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-hairline)] text-[13px]">
+                {advisors.map((member) => {
+                  const isSelf = currentUser?.id === member.id;
+                  return (
+                    <tr key={member.id}>
+                      <th className="py-3 pr-4">
+                        <div className="font-medium text-[var(--text-primary)]">
+                          {member.name}
+                          {isSelf && (
+                            <span className="ml-2 text-[12px] font-normal text-[var(--text-muted)]">
+                              (you)
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[12px] font-normal text-[var(--text-muted)]">
+                          {member.email} · {member.title}
+                        </div>
+                      </th>
+                      <td data-label="Role" className="py-3 px-3 font-medium">
+                        {member.role === "admin" ? "Admin" : "Sales Advisor"}
+                      </td>
+                      <td
+                        data-label="Languages"
+                        className="py-3 px-3 text-[var(--text-secondary)]"
+                      >
+                        {member.languages.join(", ")}
+                      </td>
+                      <td data-label="Status" className="py-3 px-3">
+                        <span
+                          className={
+                            member.active !== false
+                              ? "text-[var(--status-ok)]"
+                              : "text-[var(--text-muted)]"
+                          }
+                        >
+                          {member.active !== false ? "Active" : "Inactive"}
+                        </span>
+                      </td>
+                      <td data-label="Actions" className="py-3 pl-3 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openEditMember(member)}
+                            aria-label={`Edit ${member.name}`}
+                            className="rounded-md p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                          >
+                            <Pencil className="h-4 w-4" strokeWidth={1.5} />
+                          </button>
+                          {!isSelf && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteMember(member)}
+                              aria-label={`Delete ${member.name}`}
+                              className="rounded-md p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--status-danger)]"
+                            >
+                              <Trash2 className="h-4 w-4" strokeWidth={1.5} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
 
         {/* Smart Routing Rules */}
         <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5">
@@ -181,11 +437,13 @@ export default function SettingsPage() {
                 onChange={(e) => setRuleAdvisorId(Number(e.target.value))}
                 className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-[13px]"
               >
-                {advisors.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
+                {advisors
+                  .filter((a) => a.active !== false)
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
               </select>
             </div>
 
@@ -240,13 +498,18 @@ export default function SettingsPage() {
               {[
                 { label: "Meta Lead Ads", path: "/api/webhooks/meta" },
                 { label: "WhatsApp Cloud API", path: "/api/webhooks/whatsapp" },
-                { label: "Instagram DM Keywords (STUDY, WORK, VISIT, PR)", path: "/api/webhooks/instagram" },
+                {
+                  label: "Instagram DM Keywords (STUDY, WORK, VISIT, PR)",
+                  path: "/api/webhooks/instagram",
+                },
               ].map((ep) => (
                 <div
                   key={ep.path}
                   className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3"
                 >
-                  <div className="font-medium text-[var(--text-primary)]">{ep.label}</div>
+                  <div className="font-medium text-[var(--text-primary)]">
+                    {ep.label}
+                  </div>
                   <code className="mt-1 block text-[12px] text-[var(--text-secondary)]">
                     POST {ep.path}
                   </code>
@@ -375,6 +638,174 @@ export default function SettingsPage() {
           </section>
         </div>
       </div>
+
+      {/* Add / Edit Team Member Dialog */}
+      <dialog
+        ref={memberDialogRef}
+        {...({ closedby: "any" } as Record<string, string>)}
+        aria-labelledby="member-dialog-title"
+        className="m-auto w-[min(520px,94vw)] rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0 text-[var(--text-primary)] shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-6 py-4">
+          <h2 id="member-dialog-title" className="text-[18px] font-semibold">
+            {editingMember ? `Edit ${editingMember.name}` : "Add team member"}
+          </h2>
+          <button
+            type="button"
+            onClick={() => setMemberModalOpen(false)}
+            aria-label="Close dialog"
+            className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
+          >
+            <X className="h-4 w-4" strokeWidth={1.5} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSaveMember} className="space-y-4 px-6 py-5">
+          {mError && (
+            <div className="flex items-center gap-2 rounded-lg bg-[var(--status-danger-bg)] px-3 py-2 text-[13px] text-[var(--status-danger)]">
+              <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+              <span>{mError}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-[13px] font-medium">Name</label>
+              <input
+                type="text"
+                required
+                minLength={2}
+                value={mName}
+                onChange={(e) => setMName(e.target.value)}
+                className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-[14px]"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[13px] font-medium">Work email</label>
+              <input
+                type="email"
+                required
+                value={mEmail}
+                onChange={(e) => setMEmail(e.target.value)}
+                className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-[14px]"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-[13px] font-medium">Role</label>
+              <select
+                value={mRole}
+                onChange={(e) => setMRole(e.target.value as "admin" | "advisor")}
+                className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-[14px]"
+              >
+                <option value="advisor">Sales Advisor</option>
+                <option value="admin">Admin</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[13px] font-medium">Title</label>
+              <input
+                type="text"
+                required
+                value={mTitle}
+                onChange={(e) => setMTitle(e.target.value)}
+                className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-[14px]"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-[13px] font-medium">
+              {editingMember ? "Reset password (leave blank to keep current)" : "Temporary password"}
+            </label>
+            <input
+              type="password"
+              required={!editingMember}
+              minLength={6}
+              value={mPassword}
+              onChange={(e) => setMPassword(e.target.value)}
+              placeholder={editingMember ? "Leave blank to keep existing" : "At least 6 characters"}
+              className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-[14px]"
+            />
+          </div>
+
+          <div>
+            <span className="mb-1.5 block text-[13px] font-medium">Languages</span>
+            <div className="flex flex-wrap gap-1.5">
+              {LANGUAGES.map((lang) => {
+                const selected = mLanguages.includes(lang);
+                return (
+                  <button
+                    key={lang}
+                    type="button"
+                    onClick={() => toggleLang(lang)}
+                    className={`rounded-lg border px-2.5 py-1 text-[13px] ${
+                      selected
+                        ? "border-[var(--bg-obsidian)] bg-[var(--bg-obsidian)] text-white"
+                        : "border-[var(--border-strong)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {lang}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <span className="mb-1.5 block text-[13px] font-medium">Services handled</span>
+            <div className="flex flex-wrap gap-1.5">
+              {SERVICE_LIST.map((srv) => {
+                const selected = mServices.includes(srv.key);
+                return (
+                  <button
+                    key={srv.key}
+                    type="button"
+                    onClick={() => toggleService(srv.key)}
+                    className={`rounded-lg border px-2.5 py-1 text-[13px] ${
+                      selected
+                        ? "border-[var(--bg-obsidian)] bg-[var(--bg-obsidian)] text-white"
+                        : "border-[var(--border-strong)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {srv.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {editingMember && currentUser?.id !== editingMember.id && (
+            <label className="flex items-center gap-2 text-[13px]">
+              <input
+                type="checkbox"
+                checked={mActive}
+                onChange={(e) => setMActive(e.target.checked)}
+              />
+              <span>Account active (uncheck to revoke sign-in access)</span>
+            </label>
+          )}
+
+          <div className="flex justify-end gap-2 border-t border-[var(--border-hairline)] pt-4">
+            <button
+              type="button"
+              onClick={() => setMemberModalOpen(false)}
+              className="rounded-lg border border-[var(--border-strong)] px-4 py-2 text-[14px] font-medium"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={mSaving}
+              className="rounded-lg bg-[var(--bg-obsidian)] px-4 py-2 text-[14px] font-medium text-white disabled:opacity-50"
+            >
+              {mSaving ? "Saving..." : editingMember ? "Save changes" : "Create user"}
+            </button>
+          </div>
+        </form>
+      </dialog>
     </AppShell>
   );
 }

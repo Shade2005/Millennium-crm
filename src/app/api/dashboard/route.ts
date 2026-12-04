@@ -1,13 +1,26 @@
 import { NextResponse } from "next/server";
-import { desc } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { advisors, campaigns, leadDocuments, leads } from "@/db/schema";
+import { requireAuth } from "@/lib/auth";
 import { isRetainerOrLater, SERVICE_LIST, type ServiceKey } from "@/lib/domain";
 
 export async function GET() {
-  const allLeads = await db.select().from(leads).orderBy(desc(leads.createdAt));
-  const allAdvisors = await db.select().from(advisors);
-  const allCampaigns = await db.select().from(campaigns);
+  const auth = await requireAuth();
+  if (auth.error) return auth.error;
+
+  const isAdmin = auth.advisor.role === "admin";
+
+  const allLeads = isAdmin
+    ? await db.select().from(leads).orderBy(desc(leads.createdAt))
+    : await db
+        .select()
+        .from(leads)
+        .where(eq(leads.assignedAdvisorId, auth.advisor.id))
+        .orderBy(desc(leads.createdAt));
+
+  const allAdvisors = isAdmin ? await db.select().from(advisors) : [];
+  const allCampaigns = isAdmin ? await db.select().from(campaigns) : [];
   const allDocs = await db.select().from(leadDocuments);
 
   const now = Date.now();
@@ -28,7 +41,6 @@ export async function GET() {
     (l) => l.retainerPaidAed > 0 || isRetainerOrLater(l.service, l.stage)
   ).length;
 
-  // SLA metrics
   let slaMetCount = 0;
   let slaEligibleCount = 0;
   let untouchedBreached = 0;
@@ -49,7 +61,6 @@ export async function GET() {
   const conversionPct =
     allLeads.length > 0 ? Math.round((paidLeadsCount / allLeads.length) * 100) : 0;
 
-  // Weekly lead comparison for Reference 1 hatched-vs-solid chart (Mon-Fri)
   const weeklyLeads = [
     { day: "Mon", prior: 4, current: 7 },
     { day: "Tue", prior: 6, current: 9 },
@@ -58,13 +69,14 @@ export async function GET() {
     { day: "Fri", prior: 7, current: 10 },
   ];
 
-  // Revenue vs Ad Spend across services
   const serviceBreakdown = SERVICE_LIST.map((srv) => {
     const srvLeads = allLeads.filter((l) => l.service === srv.key);
     const srvRevenue = srvLeads.reduce((s, l) => s + (l.retainerPaidAed || 0), 0);
-    const srvSpend = allCampaigns
-      .filter((c) => c.service === srv.key)
-      .reduce((s, c) => s + c.spendAed, 0);
+    const srvSpend = isAdmin
+      ? allCampaigns
+          .filter((c) => c.service === srv.key)
+          .reduce((s, c) => s + c.spendAed, 0)
+      : 0;
     return {
       key: srv.key as ServiceKey,
       label: srv.label,
@@ -76,7 +88,6 @@ export async function GET() {
     };
   });
 
-  // Priority tasks queue
   const advisorMap = new Map(allAdvisors.map((a) => [a.id, a]));
   const docByLead = new Map<number, typeof allDocs>();
   for (const d of allDocs) {
@@ -128,9 +139,11 @@ export async function GET() {
         service: l.service,
         stage: l.stage,
         corridor: l.corridor,
-        advisorName: l.assignedAdvisorId
-          ? advisorMap.get(l.assignedAdvisorId)?.name ?? "Unassigned"
-          : "Unassigned",
+        advisorName: isAdmin
+          ? l.assignedAdvisorId
+            ? advisorMap.get(l.assignedAdvisorId)?.name ?? "Unassigned"
+            : "Unassigned"
+          : auth.advisor.name,
         priorityType,
         priorityReason,
       };
@@ -138,42 +151,44 @@ export async function GET() {
     .filter((item) => item.priorityType !== null)
     .slice(0, 8);
 
-  // Advisor leaderboard
-  const leaderboard = allAdvisors
-    .filter((a) => a.role !== "admin")
-    .map((a) => {
-      const owned = allLeads.filter((l) => l.assignedAdvisorId === a.id);
-      const closedAed = owned.reduce((s, l) => s + (l.retainerPaidAed || 0), 0);
-      const contacted = owned.filter((l) => l.firstContactedAt);
-      const avgResponseMins =
-        contacted.length > 0
-          ? Math.round(
-              contacted.reduce(
-                (s, l) =>
-                  s +
-                  Math.max(
-                    1,
-                    (new Date(l.firstContactedAt!).getTime() -
-                      new Date(l.createdAt).getTime()) /
-                      60000
-                  ),
-                0
-              ) / contacted.length
-            )
-          : 0;
-      return {
-        id: a.id,
-        name: a.name,
-        title: a.title,
-        avatarColor: a.avatarColor,
-        leadCount: owned.length,
-        closedAed,
-        avgResponseMins,
-      };
-    })
-    .sort((a, b) => b.closedAed - a.closedAed);
+  const leaderboard = isAdmin
+    ? allAdvisors
+        .filter((a) => a.role !== "admin" && a.active)
+        .map((a) => {
+          const owned = allLeads.filter((l) => l.assignedAdvisorId === a.id);
+          const closedAed = owned.reduce((s, l) => s + (l.retainerPaidAed || 0), 0);
+          const contacted = owned.filter((l) => l.firstContactedAt);
+          const avgResponseMins =
+            contacted.length > 0
+              ? Math.round(
+                  contacted.reduce(
+                    (s, l) =>
+                      s +
+                      Math.max(
+                        1,
+                        (new Date(l.firstContactedAt!).getTime() -
+                          new Date(l.createdAt).getTime()) /
+                          60000
+                      ),
+                    0
+                  ) / contacted.length
+                )
+              : 0;
+          return {
+            id: a.id,
+            name: a.name,
+            title: a.title,
+            avatarColor: a.avatarColor,
+            leadCount: owned.length,
+            closedAed,
+            avgResponseMins,
+          };
+        })
+        .sort((a, b) => b.closedAed - a.closedAed)
+    : [];
 
   return NextResponse.json({
+    role: auth.advisor.role,
     kpis: {
       activeLeadsCount: activeLeads.length,
       totalLeadsCount: allLeads.length,

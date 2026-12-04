@@ -2,9 +2,12 @@ import { NextResponse } from "next/server";
 import { desc } from "drizzle-orm";
 import { db } from "@/db";
 import { campaigns, leads } from "@/db/schema";
+import { requireAdmin } from "@/lib/auth";
 import { isRetainerOrLater } from "@/lib/domain";
 
 export async function GET() {
+  const auth = await requireAdmin();
+  if (auth.error) return auth.error;
   const allCampaigns = await db
     .select()
     .from(campaigns)

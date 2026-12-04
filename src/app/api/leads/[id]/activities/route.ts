@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { activities, leads } from "@/db/schema";
-import { getSessionAdvisor } from "@/lib/auth";
+import { requireAuth } from "@/lib/auth";
 
 const createActivitySchema = z.object({
   type: z.enum(["NOTE", "CALL", "WHATSAPP", "IG_DM", "FOLLOWUP"]).default("NOTE"),
@@ -16,6 +16,9 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const auth = await requireAuth();
+  if (auth.error) return auth.error;
+
   const { id } = await params;
   const leadId = Number(id);
   if (!leadId) {
@@ -27,19 +30,21 @@ export async function POST(
     return NextResponse.json({ error: "Lead not found" }, { status: 404 });
   }
 
+  if (auth.advisor.role !== "admin" && lead.assignedAdvisorId !== auth.advisor.id) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
   const body = await req.json();
   const parsed = createActivitySchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Message or note cannot be empty." }, { status: 400 });
   }
 
-  const sessionAdvisor = await getSessionAdvisor();
-
   const [created] = await db
     .insert(activities)
     .values({
       leadId,
-      advisorId: sessionAdvisor?.id ?? null,
+      advisorId: auth.advisor.id,
       type: parsed.data.type,
       direction: parsed.data.direction,
       body: parsed.data.body.trim(),
@@ -65,7 +70,7 @@ export async function POST(
     {
       activity: {
         ...created,
-        advisorName: sessionAdvisor?.name ?? null,
+        advisorName: auth.advisor.name,
       },
     },
     { status: 201 }

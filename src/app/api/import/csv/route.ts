@@ -3,6 +3,7 @@ import Papa from "papaparse";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { campaigns } from "@/db/schema";
+import { requireAdmin } from "@/lib/auth";
 import {
   classifyCampaignService,
   inferCorridorFromCampaign,
@@ -14,6 +15,8 @@ import {
 import { createLeadWithDefaults } from "@/lib/lead-service";
 
 export async function POST(req: NextRequest) {
+  const auth = await requireAdmin();
+  if (auth.error) return auth.error;
   try {
     const body = await req.json();
     const csvText = String(body.csvText || "");
