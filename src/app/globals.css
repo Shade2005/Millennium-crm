@@ -1,0 +1,172 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #ffffff;
+  --bg-band: #f5f4ee;
+  --bg-subtle: #f8f7f3;
+  --bg-obsidian: #181817;
+  --border-hairline: rgba(24, 24, 23, 0.09);
+  --border-strong: rgba(24, 24, 23, 0.16);
+  --text-primary: #181817;
+  --text-secondary: #57554f;
+  --text-muted: #7c7970;
+  --accent: #9a3412;
+  --accent-soft: #fef3ec;
+  --status-ok: #166534;
+  --status-ok-bg: #eef7f0;
+  --status-warn: #9a3412;
+  --status-warn-bg: #fef3ec;
+  --status-danger: #991b1b;
+  --status-danger-bg: #fdf0f0;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Prevent page scroll under modal dialog (modern-web-guidance: prevent-page-scroll-under-modal-dialog) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(24, 24, 23, 0.38);
+  backdrop-filter: blur(2px);
+}
+
+/* Responsive container-query table (modern-web-guidance: responsive-table) */
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+}
+
+.table-wrapper table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.table-wrapper thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--bg-subtle);
+}
+
+.table-wrapper tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background: var(--bg-canvas);
+  text-align: left;
+  font-weight: 500;
+}
+
+.table-wrapper tbody tr:hover th,
+.table-wrapper tbody tr:hover td {
+  background: var(--bg-subtle);
+}
+
+@container (width < 640px) {
+  .table-wrapper table,
+  .table-wrapper thead,
+  .table-wrapper tbody,
+  .table-wrapper tr,
+  .table-wrapper th,
+  .table-wrapper td {
+    display: block;
+  }
+
+  .table-wrapper thead {
+    display: none;
+  }
+
+  .table-wrapper tbody tr {
+    margin-block-end: 12px;
+    border: 1px solid var(--border-hairline);
+    border-radius: 12px;
+    padding: 12px 16px;
+    background: var(--bg-canvas);
+  }
+
+  .table-wrapper tbody th {
+    position: static;
+    padding: 0 0 8px 0;
+    margin-bottom: 8px;
+    border-bottom: 1px solid var(--border-hairline);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .table-wrapper tbody td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 4px 0;
+    border: 0;
+    font-size: 13px;
+  }
+
+  .table-wrapper tbody td[data-label]::before {
+    content: attr(data-label);
+    color: var(--text-muted);
+    font-weight: 400;
+    margin-inline-end: 12px;
+  }
+}
+
+/* Post-interaction form validation (modern-web-guidance: validate-input-after-interaction) */
+:is(input, select, textarea):is(:user-invalid, .user-invalid-fallback) {
+  border-color: var(--status-danger);
+  background-color: var(--status-danger-bg);
+}
+
+:is(input, select, textarea):is(:user-invalid, .user-invalid-fallback) + .field-error {
+  display: flex;
+}
+
+.field-error {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--status-danger);
+  font-size: 13px;
+  margin-top: 4px;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

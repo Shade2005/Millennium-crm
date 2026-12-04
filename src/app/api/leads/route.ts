@@ -1,0 +1,190 @@
+import { NextRequest, NextResponse } from "next/server";
+import { desc, eq } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "@/db";
+import { activities, advisors, leadDocuments, leads } from "@/db/schema";
+import { createLeadWithDefaults } from "@/lib/lead-service";
+import type { LeadSource, ServiceKey } from "@/lib/domain";
+
+const createLeadSchema = z.object({
+  fullName: z.string().min(2),
+  phone: z.string().min(5),
+  whatsapp: z.string().optional(),
+  email: z.string().optional(),
+  service: z.enum(["STUDY", "WORK", "IMMIGRATION", "VISIT"]),
+  stage: z.string().optional(),
+  source: z
+    .enum(["META_AD", "WHATSAPP", "IG_DM", "WALK_IN", "REFERRAL"])
+    .default("WHATSAPP"),
+  campaignName: z.string().optional(),
+  corridor: z.string().optional(),
+  language: z.string().optional(),
+  assignedAdvisorId: z.number().int().positive().nullable().optional(),
+  dealValueAed: z.number().int().min(0).optional(),
+  retainerPaidAed: z.number().int().min(0).optional(),
+  notes: z.string().optional(),
+  nextFollowupAt: z.string().nullable().optional(),
+});
+
+export async function GET(req: NextRequest) {
+  const sp = req.nextUrl.searchParams;
+  const serviceFilter = sp.get("service") as ServiceKey | "ALL" | null;
+  const advisorFilter = sp.get("advisorId");
+  const sourceFilter = sp.get("source") as LeadSource | "ALL" | null;
+  const search = (sp.get("search") || "").trim().toLowerCase();
+  const slaFilter = sp.get("sla"); // "breach" | "all"
+
+  const allLeads = await db
+    .select()
+    .from(leads)
+    .orderBy(desc(leads.createdAt));
+
+  const allAdvisors = await db
+    .select({
+      id: advisors.id,
+      name: advisors.name,
+      title: advisors.title,
+      avatarColor: advisors.avatarColor,
+    })
+    .from(advisors);
+  const advisorMap = new Map(allAdvisors.map((a) => [a.id, a]));
+
+  const allDocs = await db.select().from(leadDocuments);
+  const docSummaryMap = new Map<
+    number,
+    { total: number; verified: number; missing: number; expiringSoon: boolean }
+  >();
+
+  const ninetyDaysMs = 90 * 24 * 3600 * 1000;
+  const nowMs = Date.now();
+
+  for (const doc of allDocs) {
+    const cur = docSummaryMap.get(doc.leadId) ?? {
+      total: 0,
+      verified: 0,
+      missing: 0,
+      expiringSoon: false,
+    };
+    cur.total += 1;
+    if (doc.status === "VERIFIED") cur.verified += 1;
+    if (doc.status === "MISSING") cur.missing += 1;
+    if (doc.expiryDate) {
+      const exp = new Date(doc.expiryDate).getTime();
+      if (!Number.isNaN(exp) && exp - nowMs <= ninetyDaysMs) {
+        cur.expiringSoon = true;
+      }
+    }
+    docSummaryMap.set(doc.leadId, cur);
+  }
+
+  const allActivities = await db
+    .select({
+      leadId: activities.leadId,
+      body: activities.body,
+      type: activities.type,
+      createdAt: activities.createdAt,
+    })
+    .from(activities)
+    .orderBy(desc(activities.createdAt));
+
+  const activityMetaMap = new Map<
+    number,
+    { count: number; latestBody: string; latestAt: string }
+  >();
+  for (const act of allActivities) {
+    const cur = activityMetaMap.get(act.leadId);
+    if (!cur) {
+      activityMetaMap.set(act.leadId, {
+        count: 1,
+        latestBody: act.body,
+        latestAt: act.createdAt.toISOString(),
+      });
+    } else {
+      cur.count += 1;
+    }
+  }
+
+  const enriched = allLeads
+    .map((l) => {
+      const advisor = l.assignedAdvisorId
+        ? advisorMap.get(l.assignedAdvisorId) ?? null
+        : null;
+      const docSummary = docSummaryMap.get(l.id) ?? {
+        total: 0,
+        verified: 0,
+        missing: 0,
+        expiringSoon: false,
+      };
+      const actMeta = activityMetaMap.get(l.id) ?? {
+        count: 0,
+        latestBody: l.notes,
+        latestAt: l.createdAt.toISOString(),
+      };
+      const ageMinutes = Math.floor(
+        (nowMs - new Date(l.createdAt).getTime()) / 60000
+      );
+      const slaBreached = !l.firstContactedAt && ageMinutes > 15;
+      const slaPending = !l.firstContactedAt && ageMinutes <= 15;
+
+      return {
+        ...l,
+        advisor,
+        docSummary,
+        activityCount: actMeta.count,
+        latestMessage: actMeta.latestBody,
+        latestActivityAt: actMeta.latestAt,
+        slaBreached,
+        slaPending,
+        ageMinutes,
+      };
+    })
+    .filter((l) => {
+      if (serviceFilter && serviceFilter !== "ALL" && l.service !== serviceFilter) {
+        return false;
+      }
+      if (advisorFilter && advisorFilter !== "ALL") {
+        if (String(l.assignedAdvisorId) !== advisorFilter) return false;
+      }
+      if (sourceFilter && sourceFilter !== "ALL" && l.source !== sourceFilter) {
+        return false;
+      }
+      if (slaFilter === "breach" && !l.slaBreached && !l.slaPending) {
+        return false;
+      }
+      if (search) {
+        const hay = [
+          l.fullName,
+          l.phone,
+          l.corridor,
+          l.campaignName,
+          l.language,
+          l.notes,
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+
+  return NextResponse.json({ leads: enriched });
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const parsed = createLeadSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Please complete all required lead fields.", issues: parsed.error.flatten() },
+        { status: 400 }
+      );
+    }
+
+    const created = await createLeadWithDefaults(parsed.data);
+    return NextResponse.json({ lead: created }, { status: 201 });
+  } catch (error) {
+    console.error("Create lead error:", error);
+    return NextResponse.json({ error: "Failed to create lead." }, { status: 500 });
+  }
+}

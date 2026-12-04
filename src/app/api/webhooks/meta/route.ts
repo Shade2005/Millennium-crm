@@ -1,0 +1,183 @@
+import { NextRequest, NextResponse } from "next/server";
+import {
+  classifyCampaignService,
+  inferCorridorFromCampaign,
+  inferLanguageFromCampaign,
+  isExcludedStartupCampaign,
+  type ServiceKey,
+} from "@/lib/domain";
+import { createLeadWithDefaults } from "@/lib/lead-service";
+
+/**
+ * Meta Webhook Verification Handshake (GET)
+ * Configure Callback URL: https://crm.millenniumadvisoryservices.com/api/webhooks/meta
+ * Configure Verify Token: matches META_VERIFY_TOKEN (or WEBHOOK_SECRET)
+ */
+export async function GET(req: NextRequest) {
+  const sp = req.nextUrl.searchParams;
+  const mode = sp.get("hub.mode");
+  const token = sp.get("hub.verify_token");
+  const challenge = sp.get("hub.challenge");
+
+  const expectedToken =
+    process.env.META_VERIFY_TOKEN || process.env.WEBHOOK_SECRET;
+
+  if (mode === "subscribe" && token && expectedToken && token === expectedToken) {
+    return new NextResponse(challenge || "", {
+      status: 200,
+      headers: { "Content-Type": "text/plain" },
+    });
+  }
+
+  return NextResponse.json({ error: "Verification failed" }, { status: 403 });
+}
+
+interface MetaFieldData {
+  name?: string;
+  values?: string[];
+}
+
+function pickField(fields: MetaFieldData[], candidates: string[]): string {
+  for (const cand of candidates) {
+    const found = fields.find(
+      (f) => f.name?.toLowerCase() === cand.toLowerCase()
+    );
+    if (found?.values?.[0]) return found.values[0].trim();
+  }
+  return "";
+}
+
+/**
+ * Meta Lead Ads Webhook Receiver (POST)
+ * Handles both:
+ * 1) Official Meta Graph API `leadgen` webhook payloads (`object: "page"`)
+ * 2) Direct JSON payloads (from Settings live test simulator or Make/Zapier)
+ */
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+
+    // 1) Official Meta Lead Ads webhook payload
+    if (body?.object === "page" && Array.isArray(body.entry)) {
+      const accessToken = process.env.META_PAGE_ACCESS_TOKEN;
+      if (!accessToken) {
+        return NextResponse.json(
+          { error: "META_PAGE_ACCESS_TOKEN is not configured." },
+          { status: 500 }
+        );
+      }
+
+      const createdLeads = [];
+      let ignoredCount = 0;
+
+      for (const entry of body.entry) {
+        const changes = Array.isArray(entry?.changes) ? entry.changes : [];
+        for (const change of changes) {
+          if (change?.field !== "leadgen") continue;
+          const leadgenId = change?.value?.leadgen_id;
+          if (!leadgenId) continue;
+
+          const graphUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(
+            String(leadgenId)
+          )}?fields=field_data,campaign_name,ad_name,form_id&access_token=${encodeURIComponent(
+            accessToken
+          )}`;
+
+          const graphRes = await fetch(graphUrl);
+          if (!graphRes.ok) {
+            console.error("Meta Graph API fetch failed:", await graphRes.text());
+            continue;
+          }
+
+          const leadData = await graphRes.json();
+          const campaignName = String(
+            leadData.campaign_name || leadData.ad_name || "Meta Lead Ad"
+          ).trim();
+
+          if (isExcludedStartupCampaign(campaignName)) {
+            ignoredCount += 1;
+            continue;
+          }
+
+          const fieldData: MetaFieldData[] = Array.isArray(leadData.field_data)
+            ? leadData.field_data
+            : [];
+
+          const fullName =
+            pickField(fieldData, ["full_name", "name", "first_name"]) ||
+            "Meta Ad Lead";
+          const phone =
+            pickField(fieldData, [
+              "phone_number",
+              "whatsapp_number",
+              "phone",
+              "mobile",
+            ]) || "+971500000000";
+          const email = pickField(fieldData, ["email", "work_email"]);
+          const language =
+            pickField(fieldData, ["preferred_language", "language"]) ||
+            inferLanguageFromCampaign(campaignName);
+
+          const service = classifyCampaignService(campaignName);
+          const corridor = inferCorridorFromCampaign(campaignName);
+
+          const created = await createLeadWithDefaults({
+            fullName,
+            phone,
+            email,
+            service,
+            source: "META_AD",
+            campaignName,
+            corridor,
+            language,
+            initialMessage: `Submitted Meta Lead Ad form (${campaignName}).`,
+          });
+
+          createdLeads.push(created);
+        }
+      }
+
+      return NextResponse.json(
+        { ok: true, createdCount: createdLeads.length, ignoredCount },
+        { status: 200 }
+      );
+    }
+
+    // 2) Direct JSON payload (Settings simulator / Make / Zapier)
+    const campaignName = String(body.campaignName || "Meta Lead Ad").trim();
+
+    if (isExcludedStartupCampaign(campaignName)) {
+      return NextResponse.json(
+        {
+          ignored: true,
+          reason: "Excluded Startup Services / Company Formation campaign.",
+        },
+        { status: 202 }
+      );
+    }
+
+    const service: ServiceKey =
+      body.service && ["STUDY", "WORK", "IMMIGRATION", "VISIT"].includes(body.service)
+        ? body.service
+        : classifyCampaignService(campaignName);
+
+    const created = await createLeadWithDefaults({
+      fullName: String(body.fullName || "Meta Ad Lead"),
+      phone: String(body.phone || "+971500000000"),
+      email: String(body.email || ""),
+      service,
+      source: "META_AD",
+      campaignName,
+      corridor: String(body.corridor || inferCorridorFromCampaign(campaignName)),
+      language: String(body.language || inferLanguageFromCampaign(campaignName)),
+      initialMessage: String(
+        body.message || `Submitted Meta Lead Ad form on campaign "${campaignName}".`
+      ),
+    });
+
+    return NextResponse.json({ ok: true, lead: created }, { status: 201 });
+  } catch (error) {
+    console.error("Meta webhook error:", error);
+    return NextResponse.json({ error: "Webhook failed" }, { status: 500 });
+  }
+}
