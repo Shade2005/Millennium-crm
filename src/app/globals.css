@@ -52,11 +52,11 @@ dialog::backdrop {
 }
 
 dialog.drawer-dialog[open] {
-  animation: crm-drawer-in 280ms var(--ease-out-expo) both;
+  animation: crm-drawer-in 280ms var(--ease-out-expo) backwards;
 }
 
 dialog.modal-dialog[open] {
-  animation: crm-modal-in 240ms var(--ease-out-expo) both;
+  animation: crm-modal-in 240ms var(--ease-out-expo) backwards;
 }
 
 @keyframes crm-fade-only {

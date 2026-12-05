@@ -66,7 +66,7 @@ export function SelectDropdown({
   const selectedIdx = options.findIndex((o) => o.value === value);
   const selected = selectedIdx >= 0 ? options[selectedIdx] : null;
 
-  const updatePosition = () => {
+  const updatePosition = (targetEl?: HTMLElement | null) => {
     const btn = triggerRef.current;
     if (!btn) return;
     const rect = btn.getBoundingClientRect();
@@ -78,11 +78,27 @@ export function SelectDropdown({
     let left = align === "right" ? rect.right - minW : rect.left;
     left = Math.max(8, Math.min(left, window.innerWidth - minW - 8));
 
+    // If portal target is a dialog with an active CSS transform/filter,
+    // `position: fixed` is relative to that dialog's box instead of the viewport.
+    let offsetLeft = 0;
+    let offsetTop = 0;
+    let containerHeight = window.innerHeight;
+    const target = targetEl ?? portalTarget;
+    if (target && target !== document.body) {
+      const style = window.getComputedStyle(target);
+      if (style.transform !== "none" || style.filter !== "none") {
+        const targetRect = target.getBoundingClientRect();
+        offsetLeft = targetRect.left;
+        offsetTop = targetRect.top;
+        containerHeight = targetRect.height;
+      }
+    }
+
     setMenuStyle({
       position: "fixed",
-      top: openUp ? undefined : rect.bottom + 6,
-      bottom: openUp ? window.innerHeight - rect.top + 6 : undefined,
-      left,
+      top: openUp ? undefined : rect.bottom - offsetTop + 6,
+      bottom: openUp ? containerHeight - (rect.top - offsetTop) + 6 : undefined,
+      left: left - offsetLeft,
       minWidth: minW,
       maxWidth: Math.min(320, window.innerWidth - 16),
       zIndex: 200,
@@ -92,8 +108,9 @@ export function SelectDropdown({
   useLayoutEffect(() => {
     if (!open) return;
     const dialogAncestor = triggerRef.current?.closest("dialog");
-    setPortalTarget((dialogAncestor as HTMLElement) || document.body);
-    updatePosition();
+    const target = (dialogAncestor as HTMLElement) || document.body;
+    setPortalTarget(target);
+    updatePosition(target);
     setHighlightIdx(selectedIdx >= 0 ? selectedIdx : 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
