@@ -39,6 +39,9 @@ interface PaletteItem {
   run: () => void;
 }
 
+let cachedPaletteLeads: LeadSummaryDTO[] | null = null;
+let cachedPaletteAt = 0;
+
 export function CommandPalette({
   open,
   onClose,
@@ -49,7 +52,7 @@ export function CommandPalette({
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  const [leads, setLeads] = useState<LeadSummaryDTO[]>([]);
+  const [leads, setLeads] = useState<LeadSummaryDTO[]>(cachedPaletteLeads ?? []);
   const [loading, setLoading] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -59,20 +62,40 @@ export function CommandPalette({
     setActiveIndex(0);
     setTimeout(() => inputRef.current?.focus(), 10);
 
+    if (cachedPaletteLeads) {
+      setLeads(cachedPaletteLeads);
+    }
+
+    // Refresh in background (skip if fetched < 15s ago)
+    if (cachedPaletteLeads && Date.now() - cachedPaletteAt < 15000) {
+      setLoading(false);
+      return;
+    }
+
     let active = true;
-    setLoading(true);
-    fetch("/api/leads")
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    setLoading(!cachedPaletteLeads);
+
+    fetch("/api/leads", { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : { leads: [] }))
       .then((data) => {
-        if (active) setLeads(data.leads ?? []);
+        if (!active) return;
+        const list: LeadSummaryDTO[] = data.leads ?? [];
+        cachedPaletteLeads = list;
+        cachedPaletteAt = Date.now();
+        setLeads(list);
       })
       .catch(() => {})
       .finally(() => {
+        clearTimeout(timeoutId);
         if (active) setLoading(false);
       });
 
     return () => {
       active = false;
+      clearTimeout(timeoutId);
+      controller.abort();
     };
   }, [open]);
 
@@ -270,17 +293,23 @@ export function CommandPalette({
             placeholder="Jump to a client (name, phone, corridor) or run an action..."
             className="flex-1 bg-transparent text-[14px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
           />
-          <kbd className="rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close quick jump"
+            className="rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-band)] hover:text-[var(--text-primary)]"
+          >
             ESC
-          </kbd>
+          </button>
         </div>
 
         <div className="max-h-[380px] overflow-y-auto p-2">
-          {loading && leads.length === 0 ? (
-            <div className="px-3 py-6 text-center text-[13px] text-[var(--text-muted)]">
+          {loading && leads.length === 0 && (
+            <div className="mb-1 px-2.5 py-1.5 text-[12px] text-[var(--text-muted)]">
               Loading cases...
             </div>
-          ) : items.length === 0 ? (
+          )}
+          {items.length === 0 ? (
             <div className="px-3 py-8 text-center text-[13px] text-[var(--text-muted)]">
               No matching leads or actions for &ldquo;{query}&rdquo;.
             </div>
