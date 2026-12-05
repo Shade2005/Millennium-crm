@@ -36,6 +36,55 @@
     line-height: 1.45;
     -webkit-font-smoothing: antialiased;
   }
+
+  /* Custom Millennium UI scrollbars (replaces native OS scrollbars) */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(24, 24, 23, 0.16) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: rgba(24, 24, 23, 0.14);
+    border-radius: 9999px;
+    border: 1px solid transparent;
+    background-clip: content-box;
+    transition: background-color 150ms ease-out;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(24, 24, 23, 0.3);
+  }
+
+  *::-webkit-scrollbar-button,
+  *::-webkit-scrollbar-corner {
+    display: none;
+    background: transparent;
+  }
+}
+
+.scrollbar-hover-only {
+  scrollbar-color: transparent transparent;
+}
+
+.scrollbar-hover-only:hover {
+  scrollbar-color: rgba(24, 24, 23, 0.16) transparent;
+}
+
+.scrollbar-hover-only::-webkit-scrollbar-thumb {
+  background-color: transparent;
+}
+
+.scrollbar-hover-only:hover::-webkit-scrollbar-thumb {
+  background-color: rgba(24, 24, 23, 0.16);
 }
 
 .tabular-nums {

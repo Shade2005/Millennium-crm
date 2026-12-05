@@ -736,7 +736,7 @@ export default function SettingsPage() {
 
           <div>
             <label className="mb-1 block text-[13px] font-medium">
-              {editingMember ? "Reset password (leave blank to keep current)" : "Temporary password"}
+              {editingMember ? "Reset password (leave blank to keep current)" : "Password"}
             </label>
             <input
               type="password"

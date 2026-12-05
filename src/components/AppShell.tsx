@@ -81,9 +81,14 @@ export function AppShell({
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<AdvisorDTO | null>(cachedUser);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>(cachedAdvisors);
   const [authChecked, setAuthChecked] = useState(Boolean(cachedUser));
+
+  useEffect(() => {
+    setPendingHref(null);
+  }, [pathname]);
 
   useEffect(() => {
     function handleShortcut(e: KeyboardEvent) {
@@ -207,10 +212,12 @@ export function AppShell({
         <nav aria-label="Main navigation" className="space-y-1">
           {visibleNav.map((item) => {
             const Icon = item.icon;
-            const isActive =
+            const isCurrentRoute =
               item.href === "/"
                 ? pathname === "/"
                 : pathname.startsWith(item.href);
+            const isPending = pendingHref === item.href;
+            const isActive = pendingHref ? isPending : isCurrentRoute;
             const badge =
               item.badgeKey === "overdue" ? overdueCount + untouchedCount : 0;
 
@@ -218,7 +225,10 @@ export function AppShell({
               <Link
                 key={item.href}
                 href={item.href}
-                onClick={() => setMobileOpen(false)}
+                onClick={() => {
+                  setMobileOpen(false);
+                  if (!isCurrentRoute) setPendingHref(item.href);
+                }}
                 className={`flex h-9 items-center justify-between rounded-lg px-2.5 text-[14px] transition-[background-color,color] duration-150 ${
                   isActive
                     ? "bg-[var(--bg-band)] font-medium text-[var(--text-primary)]"
@@ -357,9 +367,19 @@ export function AppShell({
 
   return (
     <div className="flex min-h-dvh w-full bg-[var(--bg-canvas)]">
+      {pendingHref && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-x-0 top-0 z-[120] h-[2px] overflow-hidden bg-[var(--border-hairline)]"
+        >
+          <div className="h-full w-1/2 animate-pulse bg-[var(--bg-obsidian)]" />
+        </div>
+      )}
       {/* Desktop Sidebar */}
       <aside className="hidden w-[240px] shrink-0 border-r border-[var(--border-hairline)] lg:block">
-        <div className="sticky top-0 h-dvh overflow-y-auto">{sidebarContent}</div>
+        <div className="scrollbar-hover-only sticky top-0 h-dvh overflow-y-auto">
+          {sidebarContent}
+        </div>
       </aside>
 
       {/* Mobile Header + Drawer */}

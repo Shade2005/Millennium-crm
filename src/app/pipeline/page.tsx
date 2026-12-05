@@ -432,8 +432,22 @@ function PipelineContent() {
   const untouchedCount = visibleLeads.filter(
     (l) => !l.firstContactedAt && l.stage !== "Lost"
   ).length;
+  const missingDocsCount = visibleLeads.filter(
+    (l) => l.docSummary.missing > 0
+  ).length;
+  const retainerPaidCount = visibleLeads.filter((l) =>
+    isRetainerOrLater(l.service, l.stage)
+  ).length;
+
+  const builtinCounts: Record<string, number> = {
+    "builtin-all": visibleLeads.length,
+    "builtin-untouched": untouchedCount,
+    "builtin-missing-docs": missingDocsCount,
+    "builtin-retainer": retainerPaidCount,
+  };
 
   const allViews = [...BUILTIN_VIEWS, ...customViews];
+  const boardTransitionKey = `${viewMode}-${service}-${quickFilter}-${advisorId}-${activeViewId}`;
 
   return (
     <AppShell
@@ -473,10 +487,10 @@ function PipelineContent() {
                   setService("ALL");
                   setActiveViewId("");
                 }}
-                className={`rounded-md px-2.5 py-1 text-[13px] font-medium ${
+                className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition-all duration-150 ${
                   service === "ALL"
-                    ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs"
-                    : "text-[var(--text-secondary)]"
+                    ? "bg-[var(--bg-obsidian)] text-white shadow-xs"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 All
@@ -489,10 +503,10 @@ function PipelineContent() {
                     setService(s.key);
                     setActiveViewId("");
                   }}
-                  className={`rounded-md px-2.5 py-1 text-[13px] font-medium ${
+                  className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition-all duration-150 ${
                     service === s.key
-                      ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs"
-                      : "text-[var(--text-secondary)]"
+                      ? "bg-[var(--bg-obsidian)] text-white shadow-xs"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
                   {s.shortLabel}
@@ -528,10 +542,10 @@ function PipelineContent() {
               <button
                 type="button"
                 onClick={() => setViewMode("kanban")}
-                className={`rounded-md px-2.5 py-1 text-[13px] font-medium ${
+                className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition-all duration-150 ${
                   viewMode === "kanban"
-                    ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs"
-                    : "text-[var(--text-secondary)]"
+                    ? "bg-[var(--bg-obsidian)] text-white shadow-xs"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 Kanban
@@ -539,10 +553,10 @@ function PipelineContent() {
               <button
                 type="button"
                 onClick={() => setViewMode("table")}
-                className={`rounded-md px-2.5 py-1 text-[13px] font-medium ${
+                className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition-all duration-150 ${
                   viewMode === "table"
-                    ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs"
-                    : "text-[var(--text-secondary)]"
+                    ? "bg-[var(--bg-obsidian)] text-white shadow-xs"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 Table
@@ -577,9 +591,20 @@ function PipelineContent() {
                   <button
                     type="button"
                     onClick={() => applySavedView(v)}
-                    className="px-2.5 py-1"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1"
                   >
-                    {v.label}
+                    <span>{v.label}</span>
+                    {!loading && typeof builtinCounts[v.id] === "number" && (
+                      <span
+                        className={`tabular-nums rounded px-1 py-0 text-[11px] ${
+                          active
+                            ? "bg-white/20 text-white"
+                            : "bg-[var(--bg-canvas)] text-[var(--text-muted)]"
+                        }`}
+                      >
+                        {builtinCounts[v.id]}
+                      </span>
+                    )}
                   </button>
                   {!v.builtin && (
                     <button
@@ -711,7 +736,7 @@ function PipelineContent() {
             </div>
           )
         ) : viewMode === "kanban" ? (
-          <div key="view-kanban" className="animate-fade-in overflow-x-auto px-6 py-6">
+          <div key={boardTransitionKey} className="animate-fade-in overflow-x-auto px-6 py-6">
             <div className="flex min-w-max gap-4">
               {columns.map((col) => {
                 const colLeads = filteredLeads.filter((l) =>
@@ -849,7 +874,7 @@ function PipelineContent() {
             </div>
           </div>
         ) : (
-          <div key="view-table" className="animate-fade-in px-6 py-6">
+          <div key={boardTransitionKey} className="animate-fade-in px-6 py-6">
             <div
               tabIndex={0}
               role="region"

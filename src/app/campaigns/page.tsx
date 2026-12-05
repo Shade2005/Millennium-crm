@@ -189,10 +189,10 @@ export default function CampaignsPage() {
               <button
                 type="button"
                 onClick={() => setServiceFilter("ALL")}
-                className={`rounded-md px-2.5 py-1 text-[13px] font-medium ${
+                className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition-all duration-150 ${
                   serviceFilter === "ALL"
-                    ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs"
-                    : "text-[var(--text-secondary)]"
+                    ? "bg-[var(--bg-obsidian)] text-white shadow-xs"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 All
@@ -202,10 +202,10 @@ export default function CampaignsPage() {
                   key={s.key}
                   type="button"
                   onClick={() => setServiceFilter(s.key)}
-                  className={`rounded-md px-2.5 py-1 text-[13px] font-medium ${
+                  className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition-all duration-150 ${
                     serviceFilter === s.key
-                      ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs"
-                      : "text-[var(--text-secondary)]"
+                      ? "bg-[var(--bg-obsidian)] text-white shadow-xs"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
                   {s.shortLabel}
@@ -237,7 +237,10 @@ export default function CampaignsPage() {
               {loading ? (
                 <CampaignTableSkeleton rows={7} />
               ) : (
-              <tbody className="animate-fade-only divide-y divide-[var(--border-hairline)] text-[13px]">
+              <tbody
+                key={serviceFilter}
+                className="animate-fade-in divide-y divide-[var(--border-hairline)] text-[13px]"
+              >
                 {filtered.map((c) => (
                   <tr key={c.id}>
                     <th className="py-3 pr-4">

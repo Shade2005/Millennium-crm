@@ -257,10 +257,10 @@ export default function OverviewPage() {
                   <button
                     type="button"
                     onClick={() => setTableService("ALL")}
-                    className={`rounded-md px-2.5 py-1 text-[13px] font-medium ${
+                    className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition-all duration-150 ${
                       tableService === "ALL"
-                        ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs"
-                        : "text-[var(--text-secondary)]"
+                        ? "bg-[var(--bg-obsidian)] text-white shadow-xs"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     All
@@ -270,10 +270,10 @@ export default function OverviewPage() {
                       key={srv.key}
                       type="button"
                       onClick={() => setTableService(srv.key)}
-                      className={`rounded-md px-2.5 py-1 text-[13px] font-medium ${
+                      className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition-all duration-150 ${
                         tableService === srv.key
-                          ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs"
-                          : "text-[var(--text-secondary)]"
+                          ? "bg-[var(--bg-obsidian)] text-white shadow-xs"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       }`}
                     >
                       {srv.shortLabel}
@@ -302,7 +302,10 @@ export default function OverviewPage() {
                   {loading ? (
                     <TableRowsSkeleton rows={6} cols={6} />
                   ) : (
-                    <tbody className="animate-fade-only divide-y divide-[var(--border-hairline)] text-[13px]">
+                    <tbody
+                      key={tableService}
+                      className="animate-fade-in divide-y divide-[var(--border-hairline)] text-[13px]"
+                    >
                       {filteredTableLeads.map((l) => (
                         <tr
                           key={l.id}
