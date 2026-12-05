@@ -8,7 +8,6 @@ import {
   Plus,
   LayoutDashboard,
   KanbanSquare,
-  MessageSquare,
   CheckSquare,
   BarChart3,
   Settings,
@@ -155,17 +154,6 @@ export function CommandPalette({
         run: () => {
           onClose();
           router.push("/pipeline");
-        },
-      },
-      {
-        id: "nav-inbox",
-        group: "Navigation",
-        title: "Unified Inbox",
-        subtitle: "WhatsApp & Instagram DM threads",
-        icon: MessageSquare,
-        run: () => {
-          onClose();
-          router.push("/inbox");
         },
       },
       ...(

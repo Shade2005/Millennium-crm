@@ -6,7 +6,6 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
   KanbanSquare,
-  MessageSquare,
   CheckSquare,
   BarChart3,
   Settings,
@@ -38,13 +37,6 @@ interface AppShellProps {
 const PRIMARY_NAV = [
   { href: "/", label: "Overview", icon: LayoutDashboard, adminOnly: false },
   { href: "/pipeline", label: "Pipeline", icon: KanbanSquare, adminOnly: false },
-  {
-    href: "/inbox",
-    label: "Inbox",
-    icon: MessageSquare,
-    badgeKey: "untouched" as const,
-    adminOnly: false,
-  },
   {
     href: "/tasks",
     label: "Follow-ups",
@@ -220,11 +212,7 @@ export function AppShell({
                 ? pathname === "/"
                 : pathname.startsWith(item.href);
             const badge =
-              item.badgeKey === "untouched"
-                ? untouchedCount
-                : item.badgeKey === "overdue"
-                ? overdueCount
-                : 0;
+              item.badgeKey === "overdue" ? overdueCount + untouchedCount : 0;
 
             return (
               <Link
@@ -405,7 +393,7 @@ export function AppShell({
           </div>
         )}
 
-        <main key={pathname} className="animate-fade-in min-w-0 flex-1">
+        <main key={pathname} className="animate-fade-only min-w-0 flex-1">
           {children}
         </main>
       </div>
