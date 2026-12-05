@@ -23,6 +23,10 @@
 }
 
 @layer base {
+  html {
+    scrollbar-gutter: stable;
+  }
+
   html,
   body {
     background-color: var(--bg-canvas);
@@ -48,15 +52,15 @@ dialog::backdrop {
   overscroll-behavior: contain;
   background-color: rgba(24, 24, 23, 0.38);
   backdrop-filter: blur(2px);
-  animation: crm-fade-only 220ms var(--ease-out-soft) both;
+  animation: crm-fade-only 140ms ease-out both;
 }
 
 dialog.drawer-dialog[open] {
-  animation: crm-drawer-in 280ms var(--ease-out-expo) backwards;
+  animation: crm-drawer-in 200ms var(--ease-out-expo) backwards;
 }
 
 dialog.modal-dialog[open] {
-  animation: crm-modal-in 240ms var(--ease-out-expo) backwards;
+  animation: crm-modal-in 160ms var(--ease-out-expo) backwards;
 }
 
 @keyframes crm-fade-only {
@@ -71,7 +75,7 @@ dialog.modal-dialog[open] {
 @keyframes crm-fade-in {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(3px);
   }
   to {
     opacity: 1;
@@ -82,7 +86,7 @@ dialog.modal-dialog[open] {
 @keyframes crm-card-in {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(2px);
   }
   to {
     opacity: 1;
@@ -93,7 +97,7 @@ dialog.modal-dialog[open] {
 @keyframes crm-modal-in {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.975);
+    transform: translateY(4px) scale(0.985);
   }
   to {
     opacity: 1;
@@ -103,8 +107,8 @@ dialog.modal-dialog[open] {
 
 @keyframes crm-drawer-in {
   from {
-    opacity: 0.4;
-    transform: translateX(32px);
+    opacity: 0.6;
+    transform: translateX(20px);
   }
   to {
     opacity: 1;
@@ -115,7 +119,7 @@ dialog.modal-dialog[open] {
 @keyframes crm-toast-in {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.97);
+    transform: translateY(6px) scale(0.985);
   }
   to {
     opacity: 1;
@@ -133,27 +137,27 @@ dialog.modal-dialog[open] {
 }
 
 .animate-fade-only {
-  animation: crm-fade-only 220ms var(--ease-out-soft) both;
+  animation: crm-fade-only 140ms ease-out both;
 }
 
 .animate-fade-in {
-  animation: crm-fade-in 280ms var(--ease-out-expo) both;
+  animation: crm-fade-in 160ms var(--ease-out-expo) both;
 }
 
 .animate-card-in {
-  animation: crm-card-in 220ms var(--ease-out-soft) both;
+  animation: crm-card-in 150ms var(--ease-out-soft) both;
 }
 
 .animate-modal-in {
-  animation: crm-modal-in 240ms var(--ease-out-expo) both;
+  animation: crm-modal-in 160ms var(--ease-out-expo) both;
 }
 
 .animate-drawer-in {
-  animation: crm-drawer-in 280ms var(--ease-out-expo) both;
+  animation: crm-drawer-in 200ms var(--ease-out-expo) both;
 }
 
 .animate-toast-in {
-  animation: crm-toast-in 240ms var(--ease-out-expo) both;
+  animation: crm-toast-in 180ms var(--ease-out-expo) both;
 }
 
 .skeleton-shimmer {

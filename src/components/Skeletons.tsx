@@ -23,8 +23,8 @@ export function KpiStripSkeleton({ count = 3 }: { count?: 3 | 5 }) {
             key={i}
             className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-band)] p-4"
           >
-            <SkeletonBlock className="h-[18px] w-24" />
-            <SkeletonBlock className="mt-2 h-[30px] w-28" />
+            <SkeletonBlock className="h-[19px] w-24" />
+            <SkeletonBlock className="mt-1 h-[32px] w-28" />
           </div>
         ))}
       </div>
@@ -491,6 +491,101 @@ export function InboxThreadSkeleton() {
 }
 
 /**
+ * Matches Campaigns 9-column attribution table with identical column proportions.
+ */
+export function CampaignTableSkeleton({ rows = 7 }: { rows?: number }) {
+  return (
+    <tbody className="divide-y divide-[var(--border-hairline)] text-[13px]">
+      {Array.from({ length: rows }).map((_, r) => (
+        <tr key={r}>
+          <th className="py-3 pr-4">
+            <SkeletonBlock className="h-[19px] w-52" />
+            <SkeletonBlock className="mt-1 h-[17px] w-36" />
+          </th>
+          <td className="py-3 px-3">
+            <SkeletonBlock className="h-[19px] w-14" />
+          </td>
+          <td className="py-3 px-3">
+            <SkeletonBlock className="h-[19px] w-20" />
+          </td>
+          <td className="py-3 px-3 text-right">
+            <SkeletonBlock className="ml-auto h-[19px] w-16" />
+          </td>
+          <td className="py-3 px-3 text-right">
+            <SkeletonBlock className="ml-auto h-[19px] w-10" />
+          </td>
+          <td className="py-3 px-3 text-right">
+            <SkeletonBlock className="ml-auto h-[19px] w-14" />
+          </td>
+          <td className="py-3 px-3 text-right">
+            <SkeletonBlock className="ml-auto h-[19px] w-10" />
+          </td>
+          <td className="py-3 px-3 text-right">
+            <SkeletonBlock className="ml-auto h-[19px] w-8" />
+          </td>
+          <td className="py-3 pl-3 text-right">
+            <SkeletonBlock className="ml-auto h-[19px] w-20" />
+          </td>
+        </tr>
+      ))}
+    </tbody>
+  );
+}
+
+/**
+ * Matches Settings Team & User Roles 5-column table.
+ */
+export function SettingsTeamTableSkeleton({ rows = 5 }: { rows?: number }) {
+  return (
+    <tbody className="divide-y divide-[var(--border-hairline)] text-[13px]">
+      {Array.from({ length: rows }).map((_, r) => (
+        <tr key={r}>
+          <th className="py-3 pr-4">
+            <SkeletonBlock className="h-[19px] w-36" />
+            <SkeletonBlock className="mt-1 h-[17px] w-52" />
+          </th>
+          <td className="py-3 px-3">
+            <SkeletonBlock className="h-[19px] w-24" />
+          </td>
+          <td className="py-3 px-3">
+            <SkeletonBlock className="h-[19px] w-40" />
+          </td>
+          <td className="py-3 px-3">
+            <SkeletonBlock className="h-[19px] w-14" />
+          </td>
+          <td className="py-3 pl-3 text-right">
+            <div className="inline-flex items-center gap-1.5">
+              <SkeletonBlock className="h-7 w-7 rounded-md" />
+              <SkeletonBlock className="h-7 w-7 rounded-md" />
+            </div>
+          </td>
+        </tr>
+      ))}
+    </tbody>
+  );
+}
+
+/**
+ * Matches Settings Smart Lead Routing Rules list rows.
+ */
+export function SettingsRoutingListSkeleton({ rows = 4 }: { rows?: number }) {
+  return (
+    <div className="divide-y divide-[var(--border-hairline)] text-[13px]">
+      {Array.from({ length: rows }).map((_, i) => (
+        <div key={i} className="flex items-center justify-between py-2.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <SkeletonBlock className="h-[19px] w-28" />
+            <SkeletonBlock className="h-[19px] w-20" />
+            <SkeletonBlock className="h-[19px] w-32" />
+          </div>
+          <SkeletonBlock className="h-7 w-7 rounded-md" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
  * Route-aware AppShell skeleton matching sidebar + exact current page layout.
  */
 export function AppShellSkeleton({ pathname = "/" }: { pathname?: string }) {
@@ -498,6 +593,7 @@ export function AppShellSkeleton({ pathname = "/" }: { pathname?: string }) {
   const isInbox = pathname.startsWith("/inbox");
   const isTasks = pathname.startsWith("/tasks");
   const isCampaigns = pathname.startsWith("/campaigns");
+  const isSettings = pathname.startsWith("/settings");
 
   return (
     <div className="flex min-h-dvh w-full bg-[var(--bg-canvas)]">
@@ -590,6 +686,41 @@ export function AppShellSkeleton({ pathname = "/" }: { pathname?: string }) {
             <KpiStripSkeleton count={5} />
             <SkeletonBlock className="mb-6 h-24 w-full rounded-2xl" />
             <SkeletonBlock className="h-80 w-full rounded-2xl" />
+          </div>
+        ) : isSettings ? (
+          <div className="mx-auto max-w-[1200px] space-y-6 px-6 py-6">
+            <div className="space-y-1.5">
+              <SkeletonBlock className="h-7 w-64" />
+              <SkeletonBlock className="h-4 w-96" />
+            </div>
+            <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5">
+              <div className="mb-4 flex items-center justify-between">
+                <div className="space-y-1.5">
+                  <SkeletonBlock className="h-5 w-40" />
+                  <SkeletonBlock className="h-3.5 w-80" />
+                </div>
+                <SkeletonBlock className="h-9 w-36 rounded-lg" />
+              </div>
+              <div className="space-y-3">
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <SkeletonBlock key={i} className="h-11 w-full" />
+                ))}
+              </div>
+            </section>
+            <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5">
+              <SkeletonBlock className="mb-4 h-5 w-48" />
+              <div className="mb-5 flex flex-wrap gap-3">
+                <SkeletonBlock className="h-9 w-36" />
+                <SkeletonBlock className="h-9 w-36" />
+                <SkeletonBlock className="h-9 w-40" />
+                <SkeletonBlock className="h-9 w-24" />
+              </div>
+              <SettingsRoutingListSkeleton rows={4} />
+            </section>
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <SkeletonBlock className="h-72 w-full rounded-2xl" />
+              <SkeletonBlock className="h-72 w-full rounded-2xl" />
+            </div>
           </div>
         ) : (
           /* Default: Overview 8/4 grid */

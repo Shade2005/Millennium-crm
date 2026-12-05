@@ -14,6 +14,10 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { SelectDropdown } from "@/components/SelectDropdown";
+import {
+  SettingsRoutingListSkeleton,
+  SettingsTeamTableSkeleton,
+} from "@/components/Skeletons";
 import { LANGUAGES, SERVICE_LIST, SERVICES, type ServiceKey } from "@/lib/domain";
 import { useDialogLightDismiss } from "@/lib/validation";
 import type { AdvisorDTO } from "@/types/crm";
@@ -32,6 +36,7 @@ export default function SettingsPage() {
   const [currentUser, setCurrentUser] = useState<AdvisorDTO | null>(null);
   const [rules, setRules] = useState<RoutingRuleRow[]>([]);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>([]);
+  const [loading, setLoading] = useState(true);
 
   // Team member modal state (Add or Edit)
   const [memberModalOpen, setMemberModalOpen] = useState(false);
@@ -72,19 +77,24 @@ export default function SettingsPage() {
   const [simResult, setSimResult] = useState<string>("");
   const [sendingSim, setSendingSim] = useState(false);
 
-  const loadAll = useCallback(async () => {
-    const [rRes, aRes] = await Promise.all([
-      fetch("/api/routing-rules"),
-      fetch("/api/advisors?includeInactive=true"),
-    ]);
-    if (!rRes.ok || !aRes.ok) return;
-    const [rJson, aJson] = await Promise.all([rRes.json(), aRes.json()]);
-    setRules(rJson.rules ?? []);
-    const advs: AdvisorDTO[] = aJson.advisors ?? [];
-    setAdvisors(advs);
-    setRuleAdvisorId((prev) =>
-      prev && advs.some((a) => a.id === prev) ? prev : advs[0]?.id ?? 0
-    );
+  const loadAll = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const [rRes, aRes] = await Promise.all([
+        fetch("/api/routing-rules"),
+        fetch("/api/advisors?includeInactive=true"),
+      ]);
+      if (!rRes.ok || !aRes.ok) return;
+      const [rJson, aJson] = await Promise.all([rRes.json(), aRes.json()]);
+      setRules(rJson.rules ?? []);
+      const advs: AdvisorDTO[] = aJson.advisors ?? [];
+      setAdvisors(advs);
+      setRuleAdvisorId((prev) =>
+        prev && advs.some((a) => a.id === prev) ? prev : advs[0]?.id ?? 0
+      );
+    } finally {
+      if (!silent) setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -184,7 +194,7 @@ export default function SettingsPage() {
       }
 
       setMemberModalOpen(false);
-      await loadAll();
+      await loadAll(true);
     } finally {
       setMSaving(false);
     }
@@ -204,7 +214,7 @@ export default function SettingsPage() {
       window.alert(data.error || "Could not delete user.");
       return;
     }
-    loadAll();
+    loadAll(true);
   }
 
   async function handleAddRule(e: React.FormEvent) {
@@ -220,12 +230,12 @@ export default function SettingsPage() {
         priority: 85,
       }),
     });
-    loadAll();
+    loadAll(true);
   }
 
   async function handleDeleteRule(id: number) {
     await fetch(`/api/routing-rules?id=${id}`, { method: "DELETE" });
-    loadAll();
+    loadAll(true);
   }
 
   async function handleSimulateWebhook(e: React.FormEvent) {
@@ -320,7 +330,10 @@ export default function SettingsPage() {
                   <th className="py-2.5 pl-3 text-right font-medium">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--border-hairline)] text-[13px]">
+              {loading ? (
+                <SettingsTeamTableSkeleton rows={5} />
+              ) : (
+              <tbody className="animate-fade-only divide-y divide-[var(--border-hairline)] text-[13px]">
                 {advisors.map((member) => {
                   const isSelf = currentUser?.id === member.id;
                   return (
@@ -384,6 +397,7 @@ export default function SettingsPage() {
                   );
                 })}
               </tbody>
+              )}
             </table>
           </div>
         </section>
@@ -453,7 +467,10 @@ export default function SettingsPage() {
             </button>
           </form>
 
-          <div className="divide-y divide-[var(--border-hairline)] text-[13px]">
+          {loading ? (
+            <SettingsRoutingListSkeleton rows={4} />
+          ) : (
+          <div className="animate-fade-only divide-y divide-[var(--border-hairline)] text-[13px]">
             {rules.map((r) => (
               <div key={r.id} className="flex items-center justify-between py-2.5">
                 <div className="flex flex-wrap items-center gap-3">
@@ -482,6 +499,7 @@ export default function SettingsPage() {
               </div>
             ))}
           </div>
+          )}
         </section>
 
         {/* Webhook Endpoints + Live Simulator */}

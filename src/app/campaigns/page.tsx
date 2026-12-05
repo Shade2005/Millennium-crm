@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Upload, CheckCircle2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { KpiStripSkeleton, TableRowsSkeleton } from "@/components/Skeletons";
+import { CampaignTableSkeleton, KpiStripSkeleton } from "@/components/Skeletons";
 import { formatAed, SERVICE_LIST, SERVICES, type ServiceKey } from "@/lib/domain";
 import type { CampaignDTO } from "@/types/crm";
 
@@ -220,22 +220,22 @@ export default function CampaignsPage() {
             aria-labelledby="campaigns-table-title"
             className="table-wrapper"
           >
-            <table>
+            <table className="min-w-[840px] table-fixed">
               <thead>
                 <tr className="border-b border-[var(--border-hairline)] text-[13px] text-[var(--text-muted)]">
-                  <th className="py-2.5 pr-4 font-medium">Campaign</th>
-                  <th className="py-2.5 px-3 font-medium">Service</th>
-                  <th className="py-2.5 px-3 font-medium">Corridor</th>
-                  <th className="py-2.5 px-3 text-right font-medium">Spend</th>
-                  <th className="py-2.5 px-3 text-right font-medium">Results</th>
-                  <th className="py-2.5 px-3 text-right font-medium">CPL</th>
-                  <th className="py-2.5 px-3 text-right font-medium">CRM leads</th>
-                  <th className="py-2.5 px-3 text-right font-medium">Paid</th>
-                  <th className="py-2.5 pl-3 text-right font-medium">Revenue</th>
+                  <th className="w-[30%] py-2.5 pr-4 font-medium">Campaign</th>
+                  <th className="w-[10%] py-2.5 px-3 font-medium">Service</th>
+                  <th className="w-[12%] py-2.5 px-3 font-medium">Corridor</th>
+                  <th className="w-[10%] py-2.5 px-3 text-right font-medium">Spend</th>
+                  <th className="w-[7%] py-2.5 px-3 text-right font-medium">Results</th>
+                  <th className="w-[8%] py-2.5 px-3 text-right font-medium">CPL</th>
+                  <th className="w-[8%] py-2.5 px-3 text-right font-medium">CRM leads</th>
+                  <th className="w-[5%] py-2.5 px-3 text-right font-medium">Paid</th>
+                  <th className="w-[10%] py-2.5 pl-3 text-right font-medium">Revenue</th>
                 </tr>
               </thead>
               {loading ? (
-                <TableRowsSkeleton rows={5} cols={9} />
+                <CampaignTableSkeleton rows={7} />
               ) : (
               <tbody className="animate-fade-only divide-y divide-[var(--border-hairline)] text-[13px]">
                 {filtered.map((c) => (
