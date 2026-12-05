@@ -44,18 +44,15 @@ export default function LoginPage() {
   return (
     <div className="flex min-h-dvh items-center justify-center bg-[var(--bg-band)] px-4">
       <div className="w-full max-w-[400px] rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-7 shadow-sm">
-        <div className="mb-6 flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-md bg-[var(--bg-obsidian)] text-[14px] font-semibold text-white">
-            M
-          </span>
-          <div>
-            <h1 className="text-[18px] font-semibold tracking-[-0.01em]">
-              Millennium Advisory
-            </h1>
-            <p className="text-[13px] text-[var(--text-muted)]">
-              Sign in to your CRM workspace
-            </p>
-          </div>
+        <div className="mb-6 space-y-2">
+          <img
+            src="/millennium-logo.png"
+            alt="Millennium Advisory"
+            className="h-11 w-auto object-contain"
+          />
+          <p className="text-[13px] text-[var(--text-muted)]">
+            Sign in to your CRM workspace
+          </p>
         </div>
 
         <form ref={formRef} onSubmit={handleSubmit} noValidate className="space-y-4">

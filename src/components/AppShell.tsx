@@ -172,13 +172,12 @@ export function AppShell({
       <div className="space-y-6">
         {/* Brand wordmark */}
         <div className="flex items-center justify-between px-2">
-          <Link href="/" className="flex items-center gap-2.5 text-[var(--text-primary)]">
-            <span className="flex h-7 w-7 items-center justify-center rounded-md bg-[var(--bg-obsidian)] text-[13px] font-semibold text-white">
-              M
-            </span>
-            <span className="text-[16px] font-semibold tracking-[-0.02em]">
-              Millennium
-            </span>
+          <Link href="/" className="flex items-center">
+            <img
+              src="/millennium-logo.png"
+              alt="Millennium Advisory"
+              className="h-9 w-auto object-contain"
+            />
           </Link>
           <button
             type="button"
@@ -385,11 +384,12 @@ export function AppShell({
       {/* Mobile Header + Drawer */}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between border-b border-[var(--border-hairline)] px-4 py-3 lg:hidden">
-          <Link href="/" className="flex items-center gap-2 text-[var(--text-primary)]">
-            <span className="flex h-7 w-7 items-center justify-center rounded-md bg-[var(--bg-obsidian)] text-[13px] font-semibold text-white">
-              M
-            </span>
-            <span className="text-[15px] font-semibold">Millennium</span>
+          <Link href="/" className="flex items-center">
+            <img
+              src="/millennium-logo.png"
+              alt="Millennium Advisory"
+              className="h-8 w-auto object-contain"
+            />
           </Link>
           <button
             type="button"
