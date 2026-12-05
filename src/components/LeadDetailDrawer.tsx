@@ -20,6 +20,9 @@ import {
   GitCommitHorizontal,
   Plus,
   Trash2,
+  Mail,
+  Users,
+  CalendarClock,
 } from "lucide-react";
 import {
   buildWhatsAppUrl,
@@ -35,6 +38,7 @@ import {
 import { useDialogLightDismiss } from "@/lib/validation";
 import { useToast } from "@/components/ToastProvider";
 import { DrawerSkeleton } from "@/components/Skeletons";
+import { SelectDropdown } from "@/components/SelectDropdown";
 import { getLiveSlaState, useLiveClock } from "@/lib/useLiveSla";
 import type {
   ActivityDTO,
@@ -43,7 +47,33 @@ import type {
   LeadSummaryDTO,
 } from "@/types/crm";
 
-type TimelineFilter = "ALL" | "WHATSAPP" | "CALL" | "NOTE" | "SYSTEM";
+type TimelineFilter =
+  | "ALL"
+  | "WHATSAPP"
+  | "CALL"
+  | "MEETING"
+  | "EMAIL"
+  | "NOTE"
+  | "SYSTEM";
+
+type LoggableActivityType =
+  | "NOTE"
+  | "CALL"
+  | "WHATSAPP"
+  | "MEETING"
+  | "EMAIL"
+  | "IG_DM"
+  | "FOLLOWUP";
+
+const LOG_ACTIVITY_OPTIONS: { value: LoggableActivityType; label: string }[] = [
+  { value: "NOTE", label: "Internal note" },
+  { value: "CALL", label: "Phone call" },
+  { value: "WHATSAPP", label: "WhatsApp" },
+  { value: "MEETING", label: "Office visit / Meeting" },
+  { value: "EMAIL", label: "Email" },
+  { value: "IG_DM", label: "Instagram DM" },
+  { value: "FOLLOWUP", label: "Follow-up" },
+];
 
 interface LeadDetailDrawerProps {
   leadId: number | null;
@@ -82,9 +112,15 @@ function getActivityMeta(type: ActivityType) {
         isSystem: false,
       };
     case "CALL":
-      return { label: "Call", icon: Phone, isSystem: false };
+      return { label: "Phone call", icon: Phone, isSystem: false };
+    case "MEETING":
+      return { label: "Office visit / Meeting", icon: Users, isSystem: false };
+    case "EMAIL":
+      return { label: "Email", icon: Mail, isSystem: false };
+    case "FOLLOWUP":
+      return { label: "Follow-up", icon: CalendarClock, isSystem: false };
     case "NOTE":
-      return { label: "Note", icon: StickyNote, isSystem: false };
+      return { label: "Internal note", icon: StickyNote, isSystem: false };
     default:
       return {
         label: type.replace("_", " "),
@@ -119,6 +155,7 @@ export function LeadDetailDrawer({
   const [loading, setLoading] = useState(false);
 
   const [noteBody, setNoteBody] = useState("");
+  const [logType, setLogType] = useState<LoggableActivityType>("NOTE");
   const [whatsappDraft, setWhatsappDraft] = useState("");
   const [showAddDocForm, setShowAddDocForm] = useState(false);
   const [newDocLabel, setNewDocLabel] = useState("");
@@ -305,20 +342,21 @@ export function LeadDetailDrawer({
   }
 
   async function logActivity(
-    type: "NOTE" | "CALL" | "WHATSAPP" | "FOLLOWUP",
+    type: LoggableActivityType,
     body: string,
     nextFollowupAt?: string | null
   ) {
     if (!lead || !body.trim()) return;
     const trimmed = body.trim();
     const tempId = -Date.now();
+    const direction = type === "NOTE" ? "INTERNAL" : "OUTBOUND";
     const optimisticAct: ActivityDTO = {
       id: tempId,
       leadId: lead.id,
       advisorId: null,
       advisorName: "You",
       type,
-      direction: type === "NOTE" ? "INTERNAL" : "OUTBOUND",
+      direction,
       body: trimmed,
       createdAt: new Date().toISOString(),
     };
@@ -335,7 +373,7 @@ export function LeadDetailDrawer({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           type,
-          direction: type === "NOTE" ? "INTERNAL" : "OUTBOUND",
+          direction,
           body: trimmed,
           nextFollowupAt,
         }),
@@ -345,13 +383,10 @@ export function LeadDetailDrawer({
         toast({ message: "Failed to log activity", tone: "danger" });
         return;
       }
+      const label =
+        LOG_ACTIVITY_OPTIONS.find((o) => o.value === type)?.label || "Activity";
       toast({
-        message:
-          type === "CALL"
-            ? "Call logged"
-            : type === "WHATSAPP"
-            ? "WhatsApp message logged"
-            : "Internal note saved",
+        message: `${label} logged`,
         tone: "success",
       });
       await loadDetail(lead.id, true);
@@ -554,6 +589,8 @@ export function LeadDetailDrawer({
         return act.type === "WHATSAPP" || act.type === "IG_DM";
       }
       if (timelineFilter === "CALL") return act.type === "CALL";
+      if (timelineFilter === "MEETING") return act.type === "MEETING";
+      if (timelineFilter === "EMAIL") return act.type === "EMAIL";
       if (timelineFilter === "NOTE") return act.type === "NOTE";
       return (
         act.type === "STAGE_CHANGE" ||
@@ -668,18 +705,14 @@ export function LeadDetailDrawer({
                       aria-label="Corridor"
                       className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 py-1 text-[12px]"
                     />
-                    <select
+                    <SelectDropdown
                       value={editLanguage}
-                      onChange={(e) => setEditLanguage(e.target.value)}
-                      aria-label="Language"
-                      className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 py-1 text-[12px]"
-                    >
-                      {LANGUAGES.map((lang) => (
-                        <option key={lang} value={lang}>
-                          {lang}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setEditLanguage}
+                      ariaLabel="Language"
+                      size="xs"
+                      fullWidth
+                      options={LANGUAGES.map((lang) => ({ value: lang, label: lang }))}
+                    />
                     <div className="col-span-2 flex justify-end gap-1.5 pt-1">
                       <button
                         type="button"
@@ -852,11 +885,13 @@ export function LeadDetailDrawer({
                     <label className="mb-1 block text-[12px] text-[var(--text-muted)]">
                       Pipeline stage
                     </label>
-                    <select
+                    <SelectDropdown
                       value={lead.stage}
-                      onChange={(e) => {
+                      ariaLabel="Pipeline stage"
+                      size="md"
+                      fullWidth
+                      onChange={(nextStage) => {
                         const prevStage = lead.stage;
-                        const nextStage = e.target.value;
                         patchLead(
                           { stage: nextStage },
                           {
@@ -865,14 +900,11 @@ export function LeadDetailDrawer({
                           }
                         );
                       }}
-                      className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px] font-medium"
-                    >
-                      {serviceDef?.stages.map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
+                      options={(serviceDef?.stages ?? []).map((st) => ({
+                        value: st,
+                        label: st,
+                      }))}
+                    />
                   </div>
 
                   <div>
@@ -880,11 +912,14 @@ export function LeadDetailDrawer({
                       Assigned advisor
                     </label>
                     {isAdmin ? (
-                      <select
-                        value={lead.assignedAdvisorId ?? ""}
-                        onChange={(e) => {
+                      <SelectDropdown
+                        value={lead.assignedAdvisorId ? String(lead.assignedAdvisorId) : ""}
+                        ariaLabel="Assigned advisor"
+                        size="md"
+                        fullWidth
+                        onChange={(val) => {
                           const prevAdv = lead.assignedAdvisorId;
-                          const nextAdv = e.target.value ? Number(e.target.value) : null;
+                          const nextAdv = val ? Number(val) : null;
                           const advName =
                             advisors.find((a) => a.id === nextAdv)?.name || "Unassigned";
                           patchLead(
@@ -895,15 +930,15 @@ export function LeadDetailDrawer({
                             }
                           );
                         }}
-                        className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px] font-medium"
-                      >
-                        <option value="">Unassigned</option>
-                        {advisors.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name}
-                          </option>
-                        ))}
-                      </select>
+                        options={[
+                          { value: "", label: "Unassigned" },
+                          ...advisors.map((a) => ({
+                            value: String(a.id),
+                            label: a.name,
+                            dotColor: a.avatarColor,
+                          })),
+                        ]}
+                      />
                     ) : (
                       <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px] font-medium text-[var(--text-secondary)]">
                         {lead.advisor?.name || "Assigned to you"}
@@ -1013,35 +1048,47 @@ export function LeadDetailDrawer({
                   </div>
                 </div>
 
-                {/* Add note / call log */}
+                {/* Log activity */}
                 <div className="space-y-2 border-t border-[var(--border-hairline)] pt-4">
                   <label htmlFor="case-note-input" className="block text-[13px] font-medium">
-                    Log call or internal note
+                    Log activity
                   </label>
                   <textarea
                     id="case-note-input"
                     rows={2}
                     value={noteBody}
                     onChange={(e) => setNoteBody(e.target.value)}
-                    placeholder="Summarize call outcome or next step"
+                    placeholder="Summarize call, WhatsApp chat, meeting, email, or internal note"
                     className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-[14px] outline-none focus:border-[var(--bg-obsidian)]"
                   />
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label
+                      htmlFor="log-activity-type"
+                      className="text-[12px] text-[var(--text-muted)]"
+                    >
+                      Log as
+                    </label>
+                    <select
+                      id="log-activity-type"
+                      value={logType}
+                      onChange={(e) =>
+                        setLogType(e.target.value as LoggableActivityType)
+                      }
+                      className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--bg-obsidian)]"
+                    >
+                      {LOG_ACTIVITY_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
                     <button
                       type="button"
                       disabled={saving || !noteBody.trim()}
-                      onClick={() => logActivity("NOTE", noteBody)}
-                      className="rounded-lg bg-[var(--bg-obsidian)] px-3 py-1.5 text-[13px] font-medium text-white disabled:opacity-40"
+                      onClick={() => logActivity(logType, noteBody)}
+                      className="rounded-lg bg-[var(--bg-obsidian)] px-3.5 py-1.5 text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-40"
                     >
-                      Save note
-                    </button>
-                    <button
-                      type="button"
-                      disabled={saving || !noteBody.trim()}
-                      onClick={() => logActivity("CALL", noteBody)}
-                      className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-[13px] font-medium hover:bg-[var(--bg-subtle)] disabled:opacity-40"
-                    >
-                      Log as call
+                      Save entry
                     </button>
                   </div>
                 </div>
@@ -1056,8 +1103,10 @@ export function LeadDetailDrawer({
                       {(
                         [
                           { id: "ALL", label: "All" },
-                          { id: "WHATSAPP", label: "WhatsApp" },
                           { id: "CALL", label: "Calls" },
+                          { id: "WHATSAPP", label: "WhatsApp" },
+                          { id: "MEETING", label: "Meetings" },
+                          { id: "EMAIL", label: "Email" },
                           { id: "NOTE", label: "Notes" },
                           { id: "SYSTEM", label: "System" },
                         ] as const
@@ -1217,17 +1266,18 @@ export function LeadDetailDrawer({
                             >
                               Requirement
                             </label>
-                            <select
+                            <SelectDropdown
                               id="new-doc-req"
                               value={newDocRequired ? "required" : "optional"}
-                              onChange={(e) =>
-                                setNewDocRequired(e.target.value === "required")
-                              }
-                              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px]"
-                            >
-                              <option value="required">Required</option>
-                              <option value="optional">Optional</option>
-                            </select>
+                              onChange={(val) => setNewDocRequired(val === "required")}
+                              ariaLabel="Document requirement"
+                              size="md"
+                              fullWidth
+                              options={[
+                                { value: "required", label: "Required" },
+                                { value: "optional", label: "Optional" },
+                              ]}
+                            />
                           </div>
 
                           <div>
@@ -1349,27 +1399,30 @@ export function LeadDetailDrawer({
                               </div>
 
                               <div className="flex shrink-0 items-center gap-1.5">
-                                <select
+                                <SelectDropdown
                                   value={doc.status}
-                                  onChange={(e) =>
+                                  onChange={(val) =>
                                     updateDocumentStatus(
                                       doc.id,
-                                      e.target.value as DocumentStatus
+                                      val as DocumentStatus
                                     )
                                   }
-                                  aria-label={`Status for ${doc.label}`}
-                                  className={`rounded-lg border px-2.5 py-1 text-[12px] font-medium ${
+                                  ariaLabel={`Status for ${doc.label}`}
+                                  size="xs"
+                                  align="right"
+                                  tone={
                                     doc.status === "VERIFIED"
-                                      ? "border-transparent bg-[var(--status-ok-bg)] text-[var(--status-ok)]"
+                                      ? "ok"
                                       : doc.status === "SUBMITTED"
-                                      ? "border-transparent bg-[var(--status-warn-bg)] text-[var(--status-warn)]"
-                                      : "border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]"
-                                  }`}
-                                >
-                                  <option value="MISSING">Missing</option>
-                                  <option value="SUBMITTED">Submitted</option>
-                                  <option value="VERIFIED">Verified</option>
-                                </select>
+                                      ? "warn"
+                                      : "default"
+                                  }
+                                  options={[
+                                    { value: "MISSING", label: "Missing", dotColor: "#7c7970" },
+                                    { value: "SUBMITTED", label: "Submitted", dotColor: "#9a3412" },
+                                    { value: "VERIFIED", label: "Verified", dotColor: "#166534" },
+                                  ]}
+                                />
                                 <button
                                   type="button"
                                   onClick={() => deleteDocument(doc.id)}

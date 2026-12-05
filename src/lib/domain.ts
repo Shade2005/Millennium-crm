@@ -14,6 +14,8 @@ export type ActivityType =
   | "CALL"
   | "WHATSAPP"
   | "IG_DM"
+  | "EMAIL"
+  | "MEETING"
   | "STAGE_CHANGE"
   | "DOCUMENT"
   | "FOLLOWUP";
@@ -352,4 +354,56 @@ export function inferLanguageFromCampaign(campaignName: string): string {
 
 export function formatAed(amount: number): string {
   return `AED ${Math.round(amount).toLocaleString("en-US")}`;
+}
+
+export function normalizePhoneDigits(phone: string): string {
+  return phone.replace(/[^\d]/g, "");
+}
+
+export function inferDefaultsFromPhone(
+  phone: string,
+  service: ServiceKey
+): { corridor?: string; language?: string; countryLabel?: string } | null {
+  const digits = normalizePhoneDigits(phone);
+  if (digits.length < 3) return null;
+
+  const targetByService: Record<ServiceKey, string> = {
+    STUDY: "UK",
+    WORK: "PRT",
+    IMMIGRATION: "CAN",
+    VISIT: "SCH",
+  };
+  const target = targetByService[service];
+
+  if (digits.startsWith("971")) {
+    return { corridor: `UAE -> ${target}`, language: "English", countryLabel: "UAE (+971)" };
+  }
+  if (digits.startsWith("94")) {
+    return {
+      corridor: service === "STUDY" ? "LKA -> DXB" : `LKA -> ${target}`,
+      language: "Sinhala",
+      countryLabel: "Sri Lanka (+94)",
+    };
+  }
+  if (digits.startsWith("91")) {
+    return {
+      corridor: service === "STUDY" ? "IND -> DXB" : `IND -> ${target}`,
+      language: "Malayalam",
+      countryLabel: "India (+91)",
+    };
+  }
+  if (digits.startsWith("63")) {
+    return { corridor: `PHL -> ${target}`, language: "Tagalog", countryLabel: "Philippines (+63)" };
+  }
+  if (digits.startsWith("977")) {
+    return {
+      corridor: service === "STUDY" ? "NPL -> DXB" : `NPL -> ${target}`,
+      language: "Nepali",
+      countryLabel: "Nepal (+977)",
+    };
+  }
+  if (digits.startsWith("966") || digits.startsWith("974") || digits.startsWith("965") || digits.startsWith("968")) {
+    return { corridor: `GCC -> ${target}`, language: "Arabic", countryLabel: "GCC" };
+  }
+  return null;
 }

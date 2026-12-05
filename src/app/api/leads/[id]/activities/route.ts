@@ -6,7 +6,9 @@ import { activities, leads } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
 
 const createActivitySchema = z.object({
-  type: z.enum(["NOTE", "CALL", "WHATSAPP", "IG_DM", "FOLLOWUP"]).default("NOTE"),
+  type: z
+    .enum(["NOTE", "CALL", "WHATSAPP", "IG_DM", "EMAIL", "MEETING", "FOLLOWUP"])
+    .default("NOTE"),
   direction: z.enum(["INBOUND", "OUTBOUND", "INTERNAL"]).default("OUTBOUND"),
   body: z.string().min(1),
   nextFollowupAt: z.string().nullable().optional(),
