@@ -7,14 +7,22 @@ import { requireAuth } from "@/lib/auth";
 
 const patchDocSchema = z.object({
   documentId: z.number().int().positive(),
+  label: z.string().trim().min(1).max(160).optional(),
+  required: z.boolean().optional(),
   status: z.enum(["MISSING", "SUBMITTED", "VERIFIED"]).optional(),
   expiryDate: z.string().nullable().optional(),
   notes: z.string().optional(),
 });
 
 const addDocSchema = z.object({
-  label: z.string().min(2),
+  label: z.string().trim().min(1).max(160),
   required: z.boolean().default(true),
+  status: z.enum(["MISSING", "SUBMITTED", "VERIFIED"]).default("MISSING"),
+  expiryDate: z.string().nullable().optional(),
+});
+
+const deleteDocSchema = z.object({
+  documentId: z.number().int().positive(),
 });
 
 async function assertLeadAccess(leadId: number, advisorId: number, isAdmin: boolean) {
@@ -53,6 +61,8 @@ export async function PATCH(
   }
 
   const updates: Record<string, unknown> = { updatedAt: new Date() };
+  if (parsed.data.label !== undefined) updates.label = parsed.data.label;
+  if (parsed.data.required !== undefined) updates.required = parsed.data.required;
   if (parsed.data.status !== undefined) updates.status = parsed.data.status;
   if (parsed.data.expiryDate !== undefined) updates.expiryDate = parsed.data.expiryDate || null;
   if (parsed.data.notes !== undefined) updates.notes = parsed.data.notes;
@@ -113,12 +123,75 @@ export async function POST(
     .insert(leadDocuments)
     .values({
       leadId,
-      label: parsed.data.label.trim(),
+      label: parsed.data.label,
       required: parsed.data.required,
-      status: "MISSING",
+      status: parsed.data.status,
+      expiryDate: parsed.data.expiryDate || null,
       notes: "",
     })
     .returning();
 
+  await db.insert(activities).values({
+    leadId,
+    advisorId: auth.advisor.id,
+    type: "DOCUMENT",
+    direction: "INTERNAL",
+    body: `Started tracking document "${created.label}".`,
+  });
+
   return NextResponse.json({ document: created }, { status: 201 });
+}
+
+export async function DELETE(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireAuth();
+  if (auth.error) return auth.error;
+
+  const { id } = await params;
+  const leadId = Number(id);
+  const queryDocId = req.nextUrl.searchParams.get("documentId");
+  let documentId = queryDocId ? Number(queryDocId) : NaN;
+
+  if (!documentId || Number.isNaN(documentId)) {
+    const body = await req.json().catch(() => ({}));
+    const parsed = deleteDocSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid document id" }, { status: 400 });
+    }
+    documentId = parsed.data.documentId;
+  }
+
+  if (!leadId || !documentId) {
+    return NextResponse.json({ error: "Invalid document id" }, { status: 400 });
+  }
+
+  const access = await assertLeadAccess(
+    leadId,
+    auth.advisor.id,
+    auth.advisor.role === "admin"
+  );
+  if (access.status !== 200) {
+    return NextResponse.json({ error: "Forbidden" }, { status: access.status });
+  }
+
+  const [deleted] = await db
+    .delete(leadDocuments)
+    .where(and(eq(leadDocuments.id, documentId), eq(leadDocuments.leadId, leadId)))
+    .returning();
+
+  if (!deleted) {
+    return NextResponse.json({ error: "Document not found" }, { status: 404 });
+  }
+
+  await db.insert(activities).values({
+    leadId,
+    advisorId: auth.advisor.id,
+    type: "DOCUMENT",
+    direction: "INTERNAL",
+    body: `Removed tracked document "${deleted.label}".`,
+  });
+
+  return NextResponse.json({ ok: true, id: deleted.id });
 }

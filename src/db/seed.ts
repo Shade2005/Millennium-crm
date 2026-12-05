@@ -911,34 +911,7 @@ async function seed() {
       })
       .returning();
 
-    // Create default checklist for the lead's service
-    const checklist = SERVICES[item.service].defaultChecklist;
-    const docRows = checklist.map((doc, idx) => {
-      let status: "MISSING" | "SUBMITTED" | "VERIFIED" = "MISSING";
-      let expiryDate: string | null = null;
-
-      if (item.docPreset === "all_verified") {
-        status = "VERIFIED";
-        if (idx === 0) expiryDate = dateStringDaysFromNow(620);
-      } else if (item.docPreset === "partial") {
-        status = idx < 3 ? "VERIFIED" : idx === 3 ? "SUBMITTED" : "MISSING";
-        if (idx === 0) expiryDate = dateStringDaysFromNow(480);
-      } else if (item.docPreset === "expiring_passport") {
-        status = idx === 0 ? "SUBMITTED" : idx < 3 ? "VERIFIED" : "MISSING";
-        if (idx === 0) expiryDate = dateStringDaysFromNow(45);
-      }
-
-      return {
-        leadId: createdLead.id,
-        label: doc.label,
-        required: doc.required,
-        status,
-        expiryDate,
-        notes: "",
-      };
-    });
-
-    await db.insert(leadDocuments).values(docRows);
+    // Documents start empty by default; advisors add custom tracked documents per case.
 
     if (item.thread.length > 0) {
       await db.insert(activities).values(

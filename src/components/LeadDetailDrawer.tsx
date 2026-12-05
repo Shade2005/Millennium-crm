@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   X,
   ExternalLink,
@@ -10,17 +10,32 @@ import {
   FileText,
   Send,
   Calendar,
+  ChevronLeft,
+  ChevronRight,
+  Link2,
+  Pencil,
+  Check,
+  MessageSquare,
+  StickyNote,
+  GitCommitHorizontal,
+  Plus,
+  Trash2,
 } from "lucide-react";
 import {
   buildWhatsAppUrl,
   fillTemplate,
   formatAed,
+  LANGUAGES,
   QUICK_REPLY_TEMPLATES,
   SERVICES,
   SOURCE_LABELS,
+  type ActivityType,
   type DocumentStatus,
 } from "@/lib/domain";
 import { useDialogLightDismiss } from "@/lib/validation";
+import { useToast } from "@/components/ToastProvider";
+import { DrawerSkeleton } from "@/components/Skeletons";
+import { getLiveSlaState, useLiveClock } from "@/lib/useLiveSla";
 import type {
   ActivityDTO,
   AdvisorDTO,
@@ -28,38 +43,106 @@ import type {
   LeadSummaryDTO,
 } from "@/types/crm";
 
+type TimelineFilter = "ALL" | "WHATSAPP" | "CALL" | "NOTE" | "SYSTEM";
+
 interface LeadDetailDrawerProps {
   leadId: number | null;
   advisors: AdvisorDTO[];
   isAdmin?: boolean;
+  leadIds?: number[];
+  onNavigateLead?: (id: number) => void;
+  onOptimisticDelete?: (id: number) => void;
+  onCancelDelete?: (id: number) => void;
   onClose: () => void;
   onUpdated: () => void;
+}
+
+function formatDayBucket(iso: string): string {
+  const d = new Date(iso);
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+
+  if (d.toDateString() === today.toDateString()) return "Today";
+  if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return d.toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: d.getFullYear() === today.getFullYear() ? undefined : "numeric",
+  });
+}
+
+function getActivityMeta(type: ActivityType) {
+  switch (type) {
+    case "WHATSAPP":
+    case "IG_DM":
+      return {
+        label: type === "IG_DM" ? "Instagram DM" : "WhatsApp",
+        icon: MessageSquare,
+        isSystem: false,
+      };
+    case "CALL":
+      return { label: "Call", icon: Phone, isSystem: false };
+    case "NOTE":
+      return { label: "Note", icon: StickyNote, isSystem: false };
+    default:
+      return {
+        label: type.replace("_", " "),
+        icon: GitCommitHorizontal,
+        isSystem: true,
+      };
+  }
 }
 
 export function LeadDetailDrawer({
   leadId,
   advisors,
   isAdmin = false,
+  leadIds = [],
+  onNavigateLead,
+  onOptimisticDelete,
+  onCancelDelete,
   onClose,
   onUpdated,
 }: LeadDetailDrawerProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const open = leadId !== null;
   useDialogLightDismiss(dialogRef, open, onClose);
+  const { toast } = useToast();
+  const nowMs = useLiveClock(15000);
 
   const [lead, setLead] = useState<LeadSummaryDTO | null>(null);
   const [documents, setDocuments] = useState<LeadDocumentDTO[]>([]);
   const [activities, setActivities] = useState<ActivityDTO[]>([]);
   const [tab, setTab] = useState<"overview" | "documents" | "whatsapp">("overview");
+  const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>("ALL");
   const [loading, setLoading] = useState(false);
 
   const [noteBody, setNoteBody] = useState("");
   const [whatsappDraft, setWhatsappDraft] = useState("");
+  const [showAddDocForm, setShowAddDocForm] = useState(false);
   const [newDocLabel, setNewDocLabel] = useState("");
+  const [newDocRequired, setNewDocRequired] = useState(true);
+  const [newDocExpiry, setNewDocExpiry] = useState("");
+  const [addingDoc, setAddingDoc] = useState(false);
+  const [editingDocId, setEditingDocId] = useState<number | null>(null);
+  const [editingDocLabel, setEditingDocLabel] = useState("");
   const [saving, setSaving] = useState(false);
 
-  async function loadDetail(id: number) {
-    setLoading(true);
+  // Inline contact editor state
+  const [editingContact, setEditingContact] = useState(false);
+  const [editPhone, setEditPhone] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editCorridor, setEditCorridor] = useState("");
+  const [editLanguage, setEditLanguage] = useState("English");
+
+  const currentIdx = leadId !== null ? leadIds.indexOf(leadId) : -1;
+  const prevLeadId = currentIdx > 0 ? leadIds[currentIdx - 1] : null;
+  const nextLeadId =
+    currentIdx >= 0 && currentIdx < leadIds.length - 1 ? leadIds[currentIdx + 1] : null;
+
+  async function loadDetail(id: number, silent = false) {
+    if (!silent) setLoading(true);
     try {
       const res = await fetch(`/api/leads/${id}`);
       if (!res.ok) return;
@@ -68,28 +151,154 @@ export function LeadDetailDrawer({
       setDocuments(data.documents || []);
       setActivities(data.activities || []);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }
 
   useEffect(() => {
     if (leadId !== null) {
-      loadDetail(leadId);
+      setEditingContact(false);
+      setShowAddDocForm(false);
+      setEditingDocId(null);
+      setNewDocLabel("");
+      setNewDocExpiry("");
+      setTimelineFilter("ALL");
       setTab("overview");
+      loadDetail(leadId);
+    } else {
+      setLead(null);
     }
   }, [leadId]);
 
-  async function patchLead(updates: Record<string, unknown>) {
+  // Keyboard Alt+Left / Alt+Right stepping when drawer is open
+  useEffect(() => {
+    if (!open || !onNavigateLead) return;
+    function handleKey(e: KeyboardEvent) {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "[" && prevLeadId !== null) {
+        e.preventDefault();
+        onNavigateLead?.(prevLeadId);
+      } else if (e.key === "]" && nextLeadId !== null) {
+        e.preventDefault();
+        onNavigateLead?.(nextLeadId);
+      }
+    }
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [open, prevLeadId, nextLeadId, onNavigateLead]);
+
+  function startContactEdit() {
     if (!lead) return;
+    setEditPhone(lead.phone);
+    setEditEmail(lead.email || "");
+    setEditCorridor(lead.corridor);
+    setEditLanguage(lead.language);
+    setEditingContact(true);
+  }
+
+  async function saveContactEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!lead) return;
+    setEditingContact(false);
+    await patchLead(
+      {
+        phone: editPhone.trim(),
+        email: editEmail.trim(),
+        corridor: editCorridor.trim(),
+        language: editLanguage,
+      },
+      { toastMessage: "Client details updated" }
+    );
+  }
+
+  async function patchLead(
+    updates: Record<string, unknown>,
+    options?: {
+      toastMessage?: string;
+      undoPayload?: Record<string, unknown>;
+    }
+  ) {
+    if (!lead) return;
+    const prevLead = lead;
+
+    // Optimistic local state update
+    const nextLead: LeadSummaryDTO = { ...lead };
+    if (typeof updates.stage === "string") nextLead.stage = updates.stage;
+    if (typeof updates.phone === "string") {
+      nextLead.phone = updates.phone;
+      nextLead.whatsapp = updates.phone;
+    }
+    if (typeof updates.email === "string") nextLead.email = updates.email;
+    if (typeof updates.corridor === "string") nextLead.corridor = updates.corridor;
+    if (typeof updates.language === "string") nextLead.language = updates.language;
+    if (typeof updates.dealValueAed === "number") nextLead.dealValueAed = updates.dealValueAed;
+    if (typeof updates.retainerPaidAed === "number") {
+      nextLead.retainerPaidAed = updates.retainerPaidAed;
+    }
+    if (updates.nextFollowupAt !== undefined) {
+      nextLead.nextFollowupAt = updates.nextFollowupAt as string | null;
+    }
+    if (updates.assignedAdvisorId !== undefined) {
+      const advId = updates.assignedAdvisorId as number | null;
+      nextLead.assignedAdvisorId = advId;
+      const found = advisors.find((a) => a.id === advId) ?? null;
+      nextLead.advisor = found
+        ? {
+            id: found.id,
+            name: found.name,
+            title: found.title,
+            avatarColor: found.avatarColor,
+          }
+        : null;
+    }
+    if (updates.markContacted && !nextLead.firstContactedAt) {
+      nextLead.firstContactedAt = new Date().toISOString();
+      if (nextLead.stage === "New Lead" && updates.stage === undefined) {
+        nextLead.stage = "Contacted";
+      }
+    }
+    if (updates.firstContactedAt !== undefined) {
+      nextLead.firstContactedAt = updates.firstContactedAt as string | null;
+    }
+
+    setLead(nextLead);
     setSaving(true);
     try {
-      await fetch(`/api/leads/${lead.id}`, {
+      const res = await fetch(`/api/leads/${prevLead.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updates),
       });
-      await loadDetail(lead.id);
+      if (!res.ok) {
+        setLead(prevLead);
+        toast({ message: "Could not save change — reverted", tone: "danger" });
+        return;
+      }
+
+      if (options?.toastMessage) {
+        toast({
+          message: options.toastMessage,
+          tone: "success",
+          onUndo: options.undoPayload
+            ? async () => {
+                await fetch(`/api/leads/${prevLead.id}`, {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify(options.undoPayload),
+                });
+                await loadDetail(prevLead.id, true);
+                onUpdated();
+              }
+            : undefined,
+        });
+      }
+
+      await loadDetail(prevLead.id, true);
       onUpdated();
+    } catch {
+      setLead(prevLead);
+      toast({ message: "Network error — change reverted", tone: "danger" });
     } finally {
       setSaving(false);
     }
@@ -101,22 +310,55 @@ export function LeadDetailDrawer({
     nextFollowupAt?: string | null
   ) {
     if (!lead || !body.trim()) return;
+    const trimmed = body.trim();
+    const tempId = -Date.now();
+    const optimisticAct: ActivityDTO = {
+      id: tempId,
+      leadId: lead.id,
+      advisorId: null,
+      advisorName: "You",
+      type,
+      direction: type === "NOTE" ? "INTERNAL" : "OUTBOUND",
+      body: trimmed,
+      createdAt: new Date().toISOString(),
+    };
+
+    const prevActs = activities;
+    setActivities((cur) => [optimisticAct, ...cur]);
+    setNoteBody("");
+    setWhatsappDraft("");
     setSaving(true);
+
     try {
-      await fetch(`/api/leads/${lead.id}/activities`, {
+      const res = await fetch(`/api/leads/${lead.id}/activities`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           type,
           direction: type === "NOTE" ? "INTERNAL" : "OUTBOUND",
-          body,
+          body: trimmed,
           nextFollowupAt,
         }),
       });
-      setNoteBody("");
-      setWhatsappDraft("");
-      await loadDetail(lead.id);
+      if (!res.ok) {
+        setActivities(prevActs);
+        toast({ message: "Failed to log activity", tone: "danger" });
+        return;
+      }
+      toast({
+        message:
+          type === "CALL"
+            ? "Call logged"
+            : type === "WHATSAPP"
+            ? "WhatsApp message logged"
+            : "Internal note saved",
+        tone: "success",
+      });
+      await loadDetail(lead.id, true);
       onUpdated();
+    } catch {
+      setActivities(prevActs);
+      toast({ message: "Network error logging activity", tone: "danger" });
     } finally {
       setSaving(false);
     }
@@ -124,80 +366,387 @@ export function LeadDetailDrawer({
 
   async function updateDocumentStatus(docId: number, status: DocumentStatus) {
     if (!lead) return;
-    await fetch(`/api/leads/${lead.id}/documents`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ documentId: docId, status }),
-    });
-    await loadDetail(lead.id);
-    onUpdated();
+    const prevDocs = documents;
+    const targetDoc = documents.find((d) => d.id === docId);
+    const prevStatus = targetDoc?.status;
+
+    setDocuments((cur) => cur.map((d) => (d.id === docId ? { ...d, status } : d)));
+
+    try {
+      const res = await fetch(`/api/leads/${lead.id}/documents`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ documentId: docId, status }),
+      });
+      if (!res.ok) {
+        setDocuments(prevDocs);
+        toast({ message: "Could not update document status", tone: "danger" });
+        return;
+      }
+      toast({
+        message: `${targetDoc?.label || "Document"} marked ${status.toLowerCase()}`,
+        tone: "success",
+        onUndo: prevStatus
+          ? async () => {
+              await fetch(`/api/leads/${lead.id}/documents`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ documentId: docId, status: prevStatus }),
+              });
+              await loadDetail(lead.id, true);
+              onUpdated();
+            }
+          : undefined,
+      });
+      onUpdated();
+    } catch {
+      setDocuments(prevDocs);
+      toast({ message: "Network error updating document", tone: "danger" });
+    }
   }
 
   async function updateDocumentExpiry(docId: number, expiryDate: string) {
     if (!lead) return;
+    setDocuments((cur) => cur.map((d) => (d.id === docId ? { ...d, expiryDate } : d)));
     await fetch(`/api/leads/${lead.id}/documents`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ documentId: docId, expiryDate }),
     });
-    await loadDetail(lead.id);
+    toast({ message: "Document expiry saved", tone: "success" });
+    onUpdated();
   }
 
   async function handleAddCustomDoc(e: React.FormEvent) {
     e.preventDefault();
-    if (!lead || !newDocLabel.trim()) return;
-    await fetch(`/api/leads/${lead.id}/documents`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ label: newDocLabel.trim(), required: true }),
+    if (!lead || !newDocLabel.trim() || addingDoc) return;
+    const label = newDocLabel.trim();
+    const required = newDocRequired;
+    const expiryDate = newDocExpiry || null;
+    setAddingDoc(true);
+    try {
+      const res = await fetch(`/api/leads/${lead.id}/documents`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label, required, expiryDate }),
+      });
+      if (!res.ok) {
+        toast({ message: "Could not add document", tone: "danger" });
+        return;
+      }
+      setNewDocLabel("");
+      setNewDocExpiry("");
+      setNewDocRequired(true);
+      setShowAddDocForm(false);
+      toast({ message: `Added "${label}"`, tone: "success" });
+      await loadDetail(lead.id, true);
+      onUpdated();
+    } catch {
+      toast({ message: "Network error adding document", tone: "danger" });
+    } finally {
+      setAddingDoc(false);
+    }
+  }
+
+  async function saveDocumentRename(docId: number) {
+    if (!lead) return;
+    const trimmed = editingDocLabel.trim();
+    const targetDoc = documents.find((d) => d.id === docId);
+    setEditingDocId(null);
+    if (!trimmed || !targetDoc || trimmed === targetDoc.label) return;
+
+    const prevDocs = documents;
+    setDocuments((cur) =>
+      cur.map((d) => (d.id === docId ? { ...d, label: trimmed } : d))
+    );
+    try {
+      const res = await fetch(`/api/leads/${lead.id}/documents`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ documentId: docId, label: trimmed }),
+      });
+      if (!res.ok) {
+        setDocuments(prevDocs);
+        toast({ message: "Could not rename document", tone: "danger" });
+        return;
+      }
+      toast({ message: `Renamed to "${trimmed}"`, tone: "success" });
+      onUpdated();
+    } catch {
+      setDocuments(prevDocs);
+      toast({ message: "Network error renaming document", tone: "danger" });
+    }
+  }
+
+  async function deleteDocument(docId: number) {
+    if (!lead) return;
+    const prevDocs = documents;
+    const targetDoc = documents.find((d) => d.id === docId);
+    setDocuments((cur) => cur.filter((d) => d.id !== docId));
+    try {
+      const res = await fetch(
+        `/api/leads/${lead.id}/documents?documentId=${docId}`,
+        { method: "DELETE" }
+      );
+      if (!res.ok) {
+        setDocuments(prevDocs);
+        toast({ message: "Could not remove document", tone: "danger" });
+        return;
+      }
+      toast({
+        message: `Removed "${targetDoc?.label || "document"}"`,
+        tone: "success",
+      });
+      await loadDetail(lead.id, true);
+      onUpdated();
+    } catch {
+      setDocuments(prevDocs);
+      toast({ message: "Network error removing document", tone: "danger" });
+    }
+  }
+
+  function handleNonBlockingDelete() {
+    if (!lead) return;
+    const deletedId = lead.id;
+    const deletedName = lead.fullName;
+    let cancelled = false;
+
+    onOptimisticDelete?.(deletedId);
+    onClose();
+
+    const timer = setTimeout(async () => {
+      if (cancelled) return;
+      await fetch(`/api/leads/${deletedId}`, { method: "DELETE" });
+      onUpdated();
+    }, 5500);
+
+    toast({
+      message: `Deleted case #${deletedId} (${deletedName})`,
+      description: "Will permanently delete in 5 seconds.",
+      durationMs: 5500,
+      onUndo: () => {
+        cancelled = true;
+        clearTimeout(timer);
+        onCancelDelete?.(deletedId);
+        toast({ message: `Restored ${deletedName}`, tone: "success" });
+      },
     });
-    setNewDocLabel("");
-    await loadDetail(lead.id);
-    onUpdated();
+  }
+
+  function handleCopyDeepLink() {
+    if (!lead) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("lead", String(lead.id));
+    navigator.clipboard?.writeText(url.toString());
+    toast({ message: `Copied direct link to Case #${lead.id}`, tone: "success" });
   }
 
   const serviceDef = lead ? SERVICES[lead.service] : null;
   const verifiedCount = documents.filter((d) => d.status === "VERIFIED").length;
+  const liveSla = lead
+    ? getLiveSlaState(lead.createdAt, lead.firstContactedAt, nowMs, lead.stage)
+    : null;
+
+  const filteredActivities = useMemo(() => {
+    return activities.filter((act) => {
+      if (timelineFilter === "ALL") return true;
+      if (timelineFilter === "WHATSAPP") {
+        return act.type === "WHATSAPP" || act.type === "IG_DM";
+      }
+      if (timelineFilter === "CALL") return act.type === "CALL";
+      if (timelineFilter === "NOTE") return act.type === "NOTE";
+      return (
+        act.type === "STAGE_CHANGE" ||
+        act.type === "DOCUMENT" ||
+        act.type === "FOLLOWUP"
+      );
+    });
+  }, [activities, timelineFilter]);
+
+  const groupedActivities = useMemo(() => {
+    const groups: { day: string; items: ActivityDTO[] }[] = [];
+    for (const act of filteredActivities) {
+      const day = formatDayBucket(act.createdAt);
+      const last = groups[groups.length - 1];
+      if (last && last.day === day) {
+        last.items.push(act);
+      } else {
+        groups.push({ day, items: [act] });
+      }
+    }
+    return groups;
+  }, [filteredActivities]);
 
   return (
     <dialog
       ref={dialogRef}
       {...({ closedby: "any" } as Record<string, string>)}
       aria-labelledby="drawer-lead-name"
-      className="ml-auto mr-0 my-0 h-dvh max-h-dvh w-[min(540px,100vw)] border-l border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0 text-[var(--text-primary)] shadow-2xl"
+      className="drawer-dialog ml-auto mr-0 my-0 h-dvh max-h-dvh w-[min(560px,100vw)] border-l border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0 text-[var(--text-primary)] shadow-2xl"
     >
       {!lead || loading ? (
-        <div className="flex h-full items-center justify-center p-8 text-[14px] text-[var(--text-muted)]">
-          Loading case details...
-        </div>
+        <DrawerSkeleton />
       ) : (
-        <div className="flex h-full flex-col">
+        <div className="animate-fade-only flex h-full flex-col">
           {/* Header */}
           <div className="border-b border-[var(--border-hairline)] px-6 py-4">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h2
-                  id="drawer-lead-name"
-                  className="text-[18px] font-semibold tracking-[-0.01em]"
-                >
-                  {lead.fullName}
-                </h2>
-                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[var(--text-secondary)]">
-                  <span>{serviceDef?.label}</span>
-                  <span>·</span>
-                  <span>{lead.corridor}</span>
-                  <span>·</span>
-                  <span>{lead.language}</span>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2
+                    id="drawer-lead-name"
+                    className="text-[18px] font-semibold tracking-[-0.01em]"
+                  >
+                    {lead.fullName}
+                  </h2>
+                  {liveSla?.active && (
+                    <span
+                      className={`tabular-nums inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                        liveSla.breached
+                          ? "bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
+                          : liveSla.warning
+                          ? "bg-[var(--status-warn-bg)] text-[var(--status-warn)]"
+                          : "bg-[var(--bg-band)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      <Clock className="h-3 w-3" strokeWidth={1.75} />
+                      {liveSla.label}
+                    </span>
+                  )}
                 </div>
+
+                {!editingContact ? (
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-[var(--text-secondary)]">
+                    <span>{serviceDef?.label}</span>
+                    <span>·</span>
+                    <span>{lead.corridor}</span>
+                    <span>·</span>
+                    <span>{lead.language}</span>
+                    {lead.email && (
+                      <>
+                        <span>·</span>
+                        <span className="truncate">{lead.email}</span>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={startContactEdit}
+                      title="Edit phone, email, corridor, or language inline"
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                    >
+                      <Pencil className="h-3 w-3" strokeWidth={1.5} />
+                      Edit
+                    </button>
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={saveContactEdit}
+                    className="animate-card-in mt-2 grid grid-cols-2 gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] p-2.5"
+                  >
+                    <input
+                      type="tel"
+                      value={editPhone}
+                      onChange={(e) => setEditPhone(e.target.value)}
+                      placeholder="Phone / WhatsApp"
+                      aria-label="Phone"
+                      required
+                      className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 py-1 text-[12px]"
+                    />
+                    <input
+                      type="email"
+                      value={editEmail}
+                      onChange={(e) => setEditEmail(e.target.value)}
+                      placeholder="Email"
+                      aria-label="Email"
+                      className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 py-1 text-[12px]"
+                    />
+                    <input
+                      type="text"
+                      value={editCorridor}
+                      onChange={(e) => setEditCorridor(e.target.value)}
+                      placeholder="Corridor (e.g. UAE -> UK)"
+                      aria-label="Corridor"
+                      className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 py-1 text-[12px]"
+                    />
+                    <select
+                      value={editLanguage}
+                      onChange={(e) => setEditLanguage(e.target.value)}
+                      aria-label="Language"
+                      className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 py-1 text-[12px]"
+                    >
+                      {LANGUAGES.map((lang) => (
+                        <option key={lang} value={lang}>
+                          {lang}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="col-span-2 flex justify-end gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setEditingContact(false)}
+                        className="rounded-md px-2.5 py-1 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)]"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="inline-flex items-center gap-1 rounded-md bg-[var(--bg-obsidian)] px-2.5 py-1 text-[12px] font-medium text-white"
+                      >
+                        <Check className="h-3 w-3" strokeWidth={1.75} />
+                        Save
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close case drawer"
-                className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-              >
-                <X className="h-4 w-4" strokeWidth={1.5} />
-              </button>
+
+              <div className="flex shrink-0 items-center gap-1">
+                {onNavigateLead && leadIds.length > 1 && (
+                  <div className="mr-1 flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5">
+                    <button
+                      type="button"
+                      disabled={prevLeadId === null}
+                      onClick={() => prevLeadId !== null && onNavigateLead(prevLeadId)}
+                      title="Previous case ([)"
+                      aria-label="Previous case"
+                      className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] disabled:opacity-35"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </button>
+                    <span className="tabular-nums px-1 text-[11px] text-[var(--text-muted)]">
+                      {currentIdx + 1}/{leadIds.length}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={nextLeadId === null}
+                      onClick={() => nextLeadId !== null && onNavigateLead(nextLeadId)}
+                      title="Next case (])"
+                      aria-label="Next case"
+                      className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] disabled:opacity-35"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleCopyDeepLink}
+                  title="Copy direct link to this case"
+                  aria-label="Copy case link"
+                  className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                >
+                  <Link2 className="h-4 w-4" strokeWidth={1.5} />
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close case drawer"
+                  className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                >
+                  <X className="h-4 w-4" strokeWidth={1.5} />
+                </button>
+              </div>
             </div>
 
             {/* Quick action bar */}
@@ -212,7 +761,16 @@ export function LeadDetailDrawer({
                 rel="noreferrer"
                 onClick={() => {
                   if (!lead.firstContactedAt) {
-                    patchLead({ markContacted: true });
+                    patchLead(
+                      { markContacted: true },
+                      {
+                        toastMessage: `${lead.fullName} marked contacted`,
+                        undoPayload: {
+                          firstContactedAt: null,
+                          stage: lead.stage,
+                        },
+                      }
+                    );
                   }
                 }}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--bg-obsidian)] px-3 py-1.5 text-[13px] font-medium text-white hover:opacity-90"
@@ -225,7 +783,18 @@ export function LeadDetailDrawer({
                 <button
                   type="button"
                   disabled={saving}
-                  onClick={() => patchLead({ markContacted: true })}
+                  onClick={() =>
+                    patchLead(
+                      { markContacted: true },
+                      {
+                        toastMessage: `${lead.fullName} marked contacted`,
+                        undoPayload: {
+                          firstContactedAt: null,
+                          stage: lead.stage,
+                        },
+                      }
+                    )
+                  }
                   className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5 text-[var(--status-ok)]" strokeWidth={1.5} />
@@ -249,7 +818,10 @@ export function LeadDetailDrawer({
                   { id: "overview", label: "Overview & activity" },
                   {
                     id: "documents",
-                    label: `Documents (${verifiedCount}/${documents.length})`,
+                    label:
+                      documents.length > 0
+                        ? `Documents (${verifiedCount}/${documents.length})`
+                        : "Documents",
                   },
                   { id: "whatsapp", label: "WhatsApp templates" },
                 ] as const
@@ -273,7 +845,7 @@ export function LeadDetailDrawer({
           {/* Body */}
           <div className="flex-1 overflow-y-auto px-6 py-5">
             {tab === "overview" && (
-              <div className="space-y-6">
+              <div key="tab-overview" className="animate-fade-in space-y-6">
                 {/* Editable controls */}
                 <div className="grid grid-cols-1 gap-3 rounded-xl bg-[var(--bg-band)] p-4 sm:grid-cols-2">
                   <div>
@@ -282,7 +854,17 @@ export function LeadDetailDrawer({
                     </label>
                     <select
                       value={lead.stage}
-                      onChange={(e) => patchLead({ stage: e.target.value })}
+                      onChange={(e) => {
+                        const prevStage = lead.stage;
+                        const nextStage = e.target.value;
+                        patchLead(
+                          { stage: nextStage },
+                          {
+                            toastMessage: `Moved to ${nextStage}`,
+                            undoPayload: { stage: prevStage },
+                          }
+                        );
+                      }}
                       className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px] font-medium"
                     >
                       {serviceDef?.stages.map((st) => (
@@ -300,13 +882,19 @@ export function LeadDetailDrawer({
                     {isAdmin ? (
                       <select
                         value={lead.assignedAdvisorId ?? ""}
-                        onChange={(e) =>
-                          patchLead({
-                            assignedAdvisorId: e.target.value
-                              ? Number(e.target.value)
-                              : null,
-                          })
-                        }
+                        onChange={(e) => {
+                          const prevAdv = lead.assignedAdvisorId;
+                          const nextAdv = e.target.value ? Number(e.target.value) : null;
+                          const advName =
+                            advisors.find((a) => a.id === nextAdv)?.name || "Unassigned";
+                          patchLead(
+                            { assignedAdvisorId: nextAdv },
+                            {
+                              toastMessage: `Assigned to ${advName}`,
+                              undoPayload: { assignedAdvisorId: prevAdv },
+                            }
+                          );
+                        }}
                         className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px] font-medium"
                       >
                         <option value="">Unassigned</option>
@@ -328,12 +916,19 @@ export function LeadDetailDrawer({
                       Deal value (AED)
                     </label>
                     <input
+                      key={`deal-${lead.id}-${lead.dealValueAed}`}
                       type="number"
                       defaultValue={lead.dealValueAed}
                       onBlur={(e) => {
                         const val = Number(e.target.value);
                         if (!Number.isNaN(val) && val !== lead.dealValueAed) {
-                          patchLead({ dealValueAed: val });
+                          patchLead(
+                            { dealValueAed: val },
+                            {
+                              toastMessage: `Deal value set to ${formatAed(val)}`,
+                              undoPayload: { dealValueAed: lead.dealValueAed },
+                            }
+                          );
                         }
                       }}
                       className="tabular-nums w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px]"
@@ -345,12 +940,19 @@ export function LeadDetailDrawer({
                       Retainer collected (AED)
                     </label>
                     <input
+                      key={`ret-${lead.id}-${lead.retainerPaidAed}`}
                       type="number"
                       defaultValue={lead.retainerPaidAed}
                       onBlur={(e) => {
                         const val = Number(e.target.value);
                         if (!Number.isNaN(val) && val !== lead.retainerPaidAed) {
-                          patchLead({ retainerPaidAed: val });
+                          patchLead(
+                            { retainerPaidAed: val },
+                            {
+                              toastMessage: `Retainer updated to ${formatAed(val)}`,
+                              undoPayload: { retainerPaidAed: lead.retainerPaidAed },
+                            }
+                          );
                         }
                       }}
                       className="tabular-nums w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px]"
@@ -364,6 +966,7 @@ export function LeadDetailDrawer({
                     <div className="flex items-center gap-2">
                       <Calendar className="h-4 w-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                       <input
+                        key={`fu-${lead.id}-${lead.nextFollowupAt || ""}`}
                         type="datetime-local"
                         defaultValue={
                           lead.nextFollowupAt
@@ -372,9 +975,10 @@ export function LeadDetailDrawer({
                         }
                         onBlur={(e) => {
                           if (e.target.value) {
-                            patchLead({
-                              nextFollowupAt: new Date(e.target.value).toISOString(),
-                            });
+                            patchLead(
+                              { nextFollowupAt: new Date(e.target.value).toISOString() },
+                              { toastMessage: "Follow-up scheduled" }
+                            );
                           }
                         }}
                         className="flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px]"
@@ -442,123 +1046,352 @@ export function LeadDetailDrawer({
                   </div>
                 </div>
 
-                {/* Timeline */}
+                {/* Clear Activity Timeline with visual filters & day grouping */}
                 <div className="space-y-3 border-t border-[var(--border-hairline)] pt-4">
-                  <div className="text-[13px] font-medium text-[var(--text-muted)]">
-                    Activity timeline
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                      Activity timeline
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {(
+                        [
+                          { id: "ALL", label: "All" },
+                          { id: "WHATSAPP", label: "WhatsApp" },
+                          { id: "CALL", label: "Calls" },
+                          { id: "NOTE", label: "Notes" },
+                          { id: "SYSTEM", label: "System" },
+                        ] as const
+                      ).map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setTimelineFilter(f.id)}
+                          className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                            timelineFilter === f.id
+                              ? "bg-[var(--bg-obsidian)] text-white"
+                              : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="space-y-3">
-                    {activities.map((act) => (
-                      <div
-                        key={act.id}
-                        className="rounded-xl border border-[var(--border-hairline)] p-3 text-[13px]"
-                      >
-                        <div className="mb-1 flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                          <span className="font-medium text-[var(--text-secondary)]">
-                            {act.type.replace("_", " ")} · {act.advisorName || "Client"}
-                          </span>
-                          <span className="tabular-nums flex items-center gap-1">
-                            <Clock className="h-3 w-3" strokeWidth={1.5} />
-                            {new Date(act.createdAt).toLocaleString()}
-                          </span>
+
+                  {groupedActivities.length === 0 ? (
+                    <div className="rounded-xl bg-[var(--bg-subtle)] px-4 py-4 text-center text-[13px] text-[var(--text-muted)]">
+                      No matching activity entries yet.
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      {groupedActivities.map((grp) => (
+                        <div key={grp.day} className="space-y-2">
+                          <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                            {grp.day}
+                          </div>
+                          <div className="space-y-2">
+                            {grp.items.map((act) => {
+                              const meta = getActivityMeta(act.type);
+                              const Icon = meta.icon;
+                              return (
+                                <div
+                                  key={act.id}
+                                  className={`animate-card-in rounded-xl border p-3 text-[13px] transition-colors duration-200 ease-out ${
+                                    meta.isSystem
+                                      ? "border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70"
+                                      : "border-[var(--border-hairline)] bg-[var(--bg-canvas)]"
+                                  }`}
+                                >
+                                  <div className="mb-1 flex items-center justify-between text-[12px] text-[var(--text-muted)]">
+                                    <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-secondary)]">
+                                      <Icon className="h-3.5 w-3.5" strokeWidth={1.5} />
+                                      <span>{meta.label}</span>
+                                      <span>·</span>
+                                      <span>{act.advisorName || "Client"}</span>
+                                    </span>
+                                    <span className="tabular-nums flex items-center gap-1">
+                                      <Clock className="h-3 w-3" strokeWidth={1.5} />
+                                      {new Date(act.createdAt).toLocaleTimeString([], {
+                                        hour: "2-digit",
+                                        minute: "2-digit",
+                                      })}
+                                    </span>
+                                  </div>
+                                  <p
+                                    className={
+                                      meta.isSystem
+                                        ? "text-[var(--text-secondary)]"
+                                        : "text-[var(--text-primary)]"
+                                    }
+                                  >
+                                    {act.body}
+                                  </p>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
-                        <p className="text-[var(--text-primary)]">{act.body}</p>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
 
             {tab === "documents" && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between text-[13px] text-[var(--text-secondary)]">
-                  <span>Service checklist for {serviceDef?.label}</span>
-                  <span className="tabular-nums font-medium text-[var(--text-primary)]">
-                    {verifiedCount} of {documents.length} verified
-                  </span>
-                </div>
-
-                <div className="space-y-2.5">
-                  {documents.map((doc) => (
-                    <div
-                      key={doc.id}
-                      className="rounded-xl border border-[var(--border-hairline)] p-3.5"
+              <div key="tab-documents" className="animate-fade-in space-y-4">
+                {documents.length === 0 && !showAddDocForm ? (
+                  <div className="flex min-h-[340px] flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)]/60 px-6 py-10 text-center">
+                    <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-[var(--bg-band)] text-[var(--text-primary)]">
+                      <FileText className="h-5 w-5" strokeWidth={1.5} />
+                    </div>
+                    <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
+                      No documents tracked yet
+                    </h3>
+                    <p className="mt-1 max-w-[300px] text-[13px] text-[var(--text-secondary)]">
+                      Add your own document or file names to track status and expiry dates for this case.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddDocForm(true)}
+                      className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-[var(--bg-obsidian)] px-4 py-2 text-[13px] font-medium text-white hover:opacity-90"
                     >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-start gap-2.5">
-                          <FileText
-                            className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-muted)]"
-                            strokeWidth={1.5}
+                      <Plus className="h-4 w-4" strokeWidth={1.75} />
+                      Start tracking documents
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between gap-2 text-[13px] text-[var(--text-secondary)]">
+                      <div>
+                        <span className="font-medium text-[var(--text-primary)]">
+                          Tracked documents
+                        </span>
+                        {documents.length > 0 && (
+                          <span className="tabular-nums ml-2 text-[12px] text-[var(--text-muted)]">
+                            {verifiedCount} of {documents.length} verified
+                          </span>
+                        )}
+                      </div>
+                      {!showAddDocForm && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAddDocForm(true)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[var(--bg-obsidian)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90"
+                        >
+                          <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          Add document
+                        </button>
+                      )}
+                    </div>
+
+                    {showAddDocForm && (
+                      <form
+                        onSubmit={handleAddCustomDoc}
+                        className="animate-card-in space-y-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] p-4"
+                      >
+                        <div>
+                          <label
+                            htmlFor="new-doc-name"
+                            className="mb-1 block text-[12px] font-medium text-[var(--text-secondary)]"
+                          >
+                            Document or file name
+                          </label>
+                          <input
+                            id="new-doc-name"
+                            type="text"
+                            autoFocus
+                            required
+                            value={newDocLabel}
+                            onChange={(e) => setNewDocLabel(e.target.value)}
+                            placeholder="e.g. Passport copy, IELTS TRF, Bank statement"
+                            className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-[13px] outline-none focus:border-[var(--bg-obsidian)]"
                           />
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                           <div>
-                            <div className="text-[14px] font-medium text-[var(--text-primary)]">
-                              {doc.label}
-                            </div>
-                            <div className="mt-1 flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
-                              <span>{doc.required ? "Required" : "Optional"}</span>
-                              <span>·</span>
-                              <label className="inline-flex items-center gap-1">
-                                <span>Expiry</span>
-                                <input
-                                  type="date"
-                                  defaultValue={doc.expiryDate || ""}
-                                  onBlur={(e) =>
-                                    updateDocumentExpiry(doc.id, e.target.value)
-                                  }
-                                  className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[12px] text-[var(--text-primary)]"
-                                />
-                              </label>
-                            </div>
+                            <label
+                              htmlFor="new-doc-req"
+                              className="mb-1 block text-[12px] text-[var(--text-muted)]"
+                            >
+                              Requirement
+                            </label>
+                            <select
+                              id="new-doc-req"
+                              value={newDocRequired ? "required" : "optional"}
+                              onChange={(e) =>
+                                setNewDocRequired(e.target.value === "required")
+                              }
+                              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px]"
+                            >
+                              <option value="required">Required</option>
+                              <option value="optional">Optional</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label
+                              htmlFor="new-doc-expiry"
+                              className="mb-1 block text-[12px] text-[var(--text-muted)]"
+                            >
+                              Expiry date (optional)
+                            </label>
+                            <input
+                              id="new-doc-expiry"
+                              type="date"
+                              value={newDocExpiry}
+                              onChange={(e) => setNewDocExpiry(e.target.value)}
+                              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px]"
+                            />
                           </div>
                         </div>
 
-                        <select
-                          value={doc.status}
-                          onChange={(e) =>
-                            updateDocumentStatus(
-                              doc.id,
-                              e.target.value as DocumentStatus
-                            )
-                          }
-                          aria-label={`Status for ${doc.label}`}
-                          className={`rounded-lg border px-2.5 py-1 text-[12px] font-medium ${
-                            doc.status === "VERIFIED"
-                              ? "border-transparent bg-[var(--status-ok-bg)] text-[var(--status-ok)]"
-                              : doc.status === "SUBMITTED"
-                              ? "border-transparent bg-[var(--status-warn-bg)] text-[var(--status-warn)]"
-                              : "border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]"
-                          }`}
-                        >
-                          <option value="MISSING">Missing</option>
-                          <option value="SUBMITTED">Submitted</option>
-                          <option value="VERIFIED">Verified</option>
-                        </select>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                        <div className="flex justify-end gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowAddDocForm(false);
+                              setNewDocLabel("");
+                              setNewDocExpiry("");
+                            }}
+                            className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[13px] text-[var(--text-secondary)] hover:bg-[var(--bg-band)]"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={addingDoc || !newDocLabel.trim()}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--bg-obsidian)] px-3.5 py-1.5 text-[13px] font-medium text-white disabled:opacity-40"
+                          >
+                            <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            {addingDoc ? "Adding..." : "Add document"}
+                          </button>
+                        </div>
+                      </form>
+                    )}
 
-                <form onSubmit={handleAddCustomDoc} className="flex gap-2 pt-2">
-                  <input
-                    type="text"
-                    value={newDocLabel}
-                    onChange={(e) => setNewDocLabel(e.target.value)}
-                    placeholder="Add extra document requirement"
-                    className="flex-1 rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-[13px]"
-                  />
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-[var(--bg-obsidian)] px-3 py-1.5 text-[13px] font-medium text-white"
-                  >
-                    Add item
-                  </button>
-                </form>
+                    <div className="space-y-2.5">
+                      {documents.map((doc) => {
+                        const isEditing = editingDocId === doc.id;
+                        return (
+                          <div
+                            key={doc.id}
+                            className="rounded-xl border border-[var(--border-hairline)] p-3.5"
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                                <FileText
+                                  className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-muted)]"
+                                  strokeWidth={1.5}
+                                />
+                                <div className="min-w-0 flex-1">
+                                  {isEditing ? (
+                                    <form
+                                      onSubmit={(e) => {
+                                        e.preventDefault();
+                                        saveDocumentRename(doc.id);
+                                      }}
+                                      className="flex items-center gap-1.5"
+                                    >
+                                      <input
+                                        type="text"
+                                        autoFocus
+                                        value={editingDocLabel}
+                                        onChange={(e) =>
+                                          setEditingDocLabel(e.target.value)
+                                        }
+                                        onKeyDown={(e) => {
+                                          if (e.key === "Escape") {
+                                            setEditingDocId(null);
+                                          }
+                                        }}
+                                        onBlur={() => saveDocumentRename(doc.id)}
+                                        aria-label="Rename document"
+                                        className="w-full rounded-md border border-[var(--bg-obsidian)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[13px] font-medium text-[var(--text-primary)] outline-none"
+                                      />
+                                    </form>
+                                  ) : (
+                                    <div className="group flex items-center gap-1.5">
+                                      <span className="truncate text-[14px] font-medium text-[var(--text-primary)]">
+                                        {doc.label}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingDocId(doc.id);
+                                          setEditingDocLabel(doc.label);
+                                        }}
+                                        title="Rename document"
+                                        aria-label={`Rename ${doc.label}`}
+                                        className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                                      >
+                                        <Pencil className="h-3 w-3" strokeWidth={1.5} />
+                                      </button>
+                                    </div>
+                                  )}
+                                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-muted)]">
+                                    <span>{doc.required ? "Required" : "Optional"}</span>
+                                    <span>·</span>
+                                    <label className="inline-flex items-center gap-1">
+                                      <span>Expiry</span>
+                                      <input
+                                        type="date"
+                                        defaultValue={doc.expiryDate || ""}
+                                        onBlur={(e) =>
+                                          updateDocumentExpiry(doc.id, e.target.value)
+                                        }
+                                        className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[12px] text-[var(--text-primary)]"
+                                      />
+                                    </label>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <select
+                                  value={doc.status}
+                                  onChange={(e) =>
+                                    updateDocumentStatus(
+                                      doc.id,
+                                      e.target.value as DocumentStatus
+                                    )
+                                  }
+                                  aria-label={`Status for ${doc.label}`}
+                                  className={`rounded-lg border px-2.5 py-1 text-[12px] font-medium ${
+                                    doc.status === "VERIFIED"
+                                      ? "border-transparent bg-[var(--status-ok-bg)] text-[var(--status-ok)]"
+                                      : doc.status === "SUBMITTED"
+                                      ? "border-transparent bg-[var(--status-warn-bg)] text-[var(--status-warn)]"
+                                      : "border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]"
+                                  }`}
+                                >
+                                  <option value="MISSING">Missing</option>
+                                  <option value="SUBMITTED">Submitted</option>
+                                  <option value="VERIFIED">Verified</option>
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={() => deleteDocument(doc.id)}
+                                  title="Remove document"
+                                  aria-label={`Remove ${doc.label}`}
+                                  className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger)]"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
             {tab === "whatsapp" && (
-              <div className="space-y-4">
+              <div key="tab-whatsapp" className="animate-fade-in space-y-4">
                 <div className="text-[13px] text-[var(--text-secondary)]">
                   Select a template to prefill a personalized WhatsApp reply.
                 </div>
@@ -639,14 +1472,7 @@ export function LeadDetailDrawer({
             {isAdmin && (
               <button
                 type="button"
-                onClick={async () => {
-                  if (!window.confirm(`Delete case #${lead.id} (${lead.fullName})?`)) {
-                    return;
-                  }
-                  await fetch(`/api/leads/${lead.id}`, { method: "DELETE" });
-                  onUpdated();
-                  onClose();
-                }}
+                onClick={handleNonBlockingDelete}
                 className="font-medium text-[var(--status-danger)] hover:underline"
               >
                 Delete case

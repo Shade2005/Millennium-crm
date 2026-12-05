@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { activities, campaigns, leadDocuments, leads } from "@/db/schema";
+import { activities, campaigns, leads } from "@/db/schema";
 import {
   SERVICES,
   type LeadSource,
@@ -79,18 +79,7 @@ export async function createLeadWithDefaults(input: CreateLeadInput) {
     })
     .returning();
 
-  // Auto-generate service-specific document checklist
-  if (serviceDef.defaultChecklist.length > 0) {
-    await db.insert(leadDocuments).values(
-      serviceDef.defaultChecklist.map((doc) => ({
-        leadId: created.id,
-        label: doc.label,
-        required: doc.required,
-        status: "MISSING" as const,
-        notes: "",
-      }))
-    );
-  }
+  // Documents start empty by default; advisors add and name tracked documents per case.
 
   // Log initial inbound activity
   const initialBody =
