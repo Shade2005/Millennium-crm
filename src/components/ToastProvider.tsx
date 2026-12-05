@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { CheckCircle2, AlertCircle, Info, RotateCcw, X } from "lucide-react";
 
 export type ToastTone = "default" | "success" | "danger";
@@ -8,6 +8,7 @@ export type ToastTone = "default" | "success" | "danger";
 export interface ToastInput {
   message: string;
   description?: string;
+  countdownText?: (secondsLeft: number) => string;
   tone?: ToastTone;
   durationMs?: number;
   undoLabel?: string;
@@ -16,6 +17,31 @@ export interface ToastInput {
 
 interface ToastItem extends ToastInput {
   id: string;
+  durationMs: number;
+  expiresAt: number;
+}
+
+function ToastCountdown({
+  expiresAt,
+  renderText,
+}: {
+  expiresAt: number;
+  renderText: (secondsLeft: number) => string;
+}) {
+  const [secondsLeft, setSecondsLeft] = useState(() =>
+    Math.max(1, Math.ceil((expiresAt - Date.now()) / 1000))
+  );
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      const next = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+      setSecondsLeft(next);
+      if (next <= 0) clearInterval(interval);
+    }, 200);
+    return () => clearInterval(interval);
+  }, [expiresAt]);
+
+  return <span className="tabular-nums">{renderText(secondsLeft)}</span>;
 }
 
 interface ToastContextValue {
@@ -42,8 +68,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     (input: ToastInput) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const duration = input.durationMs ?? (input.onUndo ? 6000 : 3800);
+      const expiresAt = Date.now() + duration;
 
-      setToasts((prev) => [...prev.slice(-3), { ...input, id }]);
+      setToasts((prev) => [
+        ...prev.slice(-3),
+        { ...input, id, durationMs: duration, expiresAt },
+      ]);
 
       const timer = setTimeout(() => {
         dismiss(id);
@@ -90,13 +120,20 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
               <div className="min-w-0 flex-1">
                 <div className="text-[13px] font-medium leading-snug">{item.message}</div>
-                {item.description && (
+                {(item.countdownText || item.description) && (
                   <div
                     className={`mt-0.5 text-[12px] ${
                       isDanger ? "text-[var(--status-danger)]/85" : "text-white/70"
                     }`}
                   >
-                    {item.description}
+                    {item.countdownText ? (
+                      <ToastCountdown
+                        expiresAt={item.expiresAt}
+                        renderText={item.countdownText}
+                      />
+                    ) : (
+                      item.description
+                    )}
                   </div>
                 )}
               </div>

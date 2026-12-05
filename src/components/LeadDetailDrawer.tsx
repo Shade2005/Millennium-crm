@@ -553,12 +553,13 @@ export function LeadDetailDrawer({
       if (cancelled) return;
       await fetch(`/api/leads/${deletedId}`, { method: "DELETE" });
       onUpdated();
-    }, 5500);
+    }, 5000);
 
     toast({
       message: `Deleted case #${deletedId} (${deletedName})`,
-      description: "Will permanently delete in 5 seconds.",
-      durationMs: 5500,
+      countdownText: (s) =>
+        `Will permanently delete in ${s} ${s === 1 ? "second" : "seconds"}.`,
+      durationMs: 5000,
       onUndo: () => {
         cancelled = true;
         clearTimeout(timer);
