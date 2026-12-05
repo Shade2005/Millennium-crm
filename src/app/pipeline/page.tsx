@@ -447,7 +447,7 @@ function PipelineContent() {
       onSelectLead={(id) => selectLead(id)}
       onAddLead={() => setAddOpen(true)}
     >
-      <div className="flex flex-col">
+      <div className="flex min-h-full flex-1 flex-col">
         {/* Top Utility Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-6 py-3.5">
           <div className="flex flex-1 flex-wrap items-center gap-3">
@@ -726,8 +726,11 @@ function PipelineContent() {
             </div>
           )
         ) : viewMode === "kanban" ? (
-          <div key={boardTransitionKey} className="animate-fade-in overflow-x-auto px-6 py-6">
-            <div className="flex min-w-max gap-4">
+          <div
+            key={boardTransitionKey}
+            className="animate-fade-in flex flex-1 overflow-x-auto px-6 py-6"
+          >
+            <div className="flex min-h-full min-w-max flex-1 gap-4">
               {columns.map((col) => {
                 const colLeads = filteredLeads.filter(
                   (l) => mapStageToUnified(l.stage) === col
@@ -756,7 +759,7 @@ function PipelineContent() {
                       </span>
                     </div>
 
-                    <div className="flex min-h-[260px] flex-col gap-3 rounded-xl bg-[var(--bg-subtle)] p-2">
+                    <div className="flex min-h-[360px] flex-1 flex-col gap-3 rounded-xl bg-[var(--bg-subtle)] p-2">
                       {colLeads.map((card) => {
                         const isSelected = selectedLeadId === card.id;
                         const liveSla = getLiveSlaState(

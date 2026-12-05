@@ -252,15 +252,15 @@ export function TableRowsSkeleton({
  */
 export function KanbanBoardSkeleton({ columns = 6 }: { columns?: number }) {
   return (
-    <div className="overflow-x-auto px-6 py-6">
-      <div className="flex min-w-max gap-4">
+    <div className="flex flex-1 overflow-x-auto px-6 py-6">
+      <div className="flex min-h-full min-w-max flex-1 gap-4">
         {Array.from({ length: columns }).map((_, col) => (
           <div key={col} className="flex w-[276px] shrink-0 flex-col gap-3">
             <div className="flex items-center justify-between px-1">
               <SkeletonBlock className="h-5 w-28" />
               <SkeletonBlock className="h-6 w-11 rounded-md" />
             </div>
-            <div className="flex min-h-[260px] flex-col gap-3 rounded-xl bg-[var(--bg-subtle)] p-2">
+            <div className="flex min-h-[360px] flex-1 flex-col gap-3 rounded-xl bg-[var(--bg-subtle)] p-2">
               {Array.from({ length: col % 2 === 0 ? 3 : 2 }).map((__, card) => (
                 <div
                   key={card}

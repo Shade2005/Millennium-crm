@@ -413,7 +413,7 @@ export function AppShell({
           </div>
         )}
 
-        <main key={pathname} className="animate-fade-only min-w-0 flex-1">
+        <main key={pathname} className="animate-fade-only flex min-w-0 flex-1 flex-col">
           {children}
         </main>
       </div>
