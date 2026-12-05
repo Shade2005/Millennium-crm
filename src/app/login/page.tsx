@@ -43,7 +43,12 @@ export default function LoginPage() {
 
   return (
     <div className="flex min-h-dvh items-center justify-center bg-[var(--bg-band)] px-4">
-      <div className="w-full max-w-[400px] rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-7 shadow-sm">
+      <div className="w-full max-w-[400px] overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] shadow-sm">
+        <div className="flex h-[3px] w-full" aria-hidden="true">
+          <span className="h-full w-[72%] bg-[var(--brand-blue)]" />
+          <span className="h-full w-[28%] bg-[var(--brand-red)]" />
+        </div>
+        <div className="p-7">
         <div className="mb-6 flex justify-center">
           <img
             src="/millennium-logo.png"
@@ -105,11 +110,12 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-lg bg-[var(--bg-obsidian)] px-4 py-2.5 text-[14px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+            className="w-full rounded-lg bg-[var(--brand-blue)] px-4 py-2.5 text-[14px] font-medium text-white hover:bg-[var(--brand-blue-hover)] disabled:opacity-50"
           >
             {loading ? "Signing in..." : "Sign in"}
           </button>
         </form>
+        </div>
       </div>
     </div>
   );

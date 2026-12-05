@@ -6,7 +6,11 @@ import { AppShell } from "@/components/AppShell";
 import { LeadDetailDrawer } from "@/components/LeadDetailDrawer";
 import { TasksQueueSkeleton } from "@/components/Skeletons";
 import { useToast } from "@/components/ToastProvider";
-import { getLiveSlaState, useLiveClock } from "@/lib/useLiveSla";
+import {
+  formatDurationCompact,
+  getLiveSlaState,
+  useLiveClock,
+} from "@/lib/useLiveSla";
 import { buildWhatsAppUrl, SERVICES } from "@/lib/domain";
 import type { AdvisorDTO, LeadSummaryDTO } from "@/types/crm";
 
@@ -202,7 +206,7 @@ export default function TasksPage() {
   return (
     <AppShell
       untouchedCount={untouched.length}
-      overdueCount={untouched.length + overdueFollowups.length}
+      overdueCount={overdueFollowups.length}
       onUserLoaded={setCurrentUser}
       onSelectLead={(id) => selectLead(id)}
     >
@@ -255,6 +259,25 @@ export default function TasksPage() {
                           nowMs,
                           l.stage
                         );
+                        const lastTouchIso =
+                          l.latestActivityAt || l.firstContactedAt || l.createdAt;
+                        const sinceContactMs =
+                          nowMs > 0
+                            ? Math.max(0, nowMs - new Date(lastTouchIso).getTime())
+                            : 0;
+                        const followupDiffMs =
+                          nowMs > 0 && l.nextFollowupAt
+                            ? nowMs - new Date(l.nextFollowupAt).getTime()
+                            : null;
+                        const isOverdueFollowup =
+                          !liveSla.active &&
+                          followupDiffMs !== null &&
+                          followupDiffMs > 0;
+                        const isDueSoon =
+                          !liveSla.active &&
+                          followupDiffMs !== null &&
+                          followupDiffMs <= 0;
+
                         return (
                           <div
                             key={l.id}
@@ -277,6 +300,23 @@ export default function TasksPage() {
                                   >
                                     <Clock className="h-3 w-3" strokeWidth={1.75} />
                                     {liveSla.label}
+                                  </span>
+                                )}
+                                {isOverdueFollowup && (
+                                  <span className="tabular-nums inline-flex items-center gap-1 rounded-full bg-[var(--status-danger-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--status-danger)]">
+                                    <Clock className="h-3 w-3" strokeWidth={1.75} />
+                                    Overdue {formatDurationCompact(followupDiffMs)}
+                                  </span>
+                                )}
+                                {isDueSoon && (
+                                  <span className="tabular-nums inline-flex items-center gap-1 rounded-full bg-[var(--brand-blue-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--brand-blue)]">
+                                    <Clock className="h-3 w-3" strokeWidth={1.75} />
+                                    Due in {formatDurationCompact(-followupDiffMs)}
+                                  </span>
+                                )}
+                                {!liveSla.active && nowMs > 0 && (
+                                  <span className="tabular-nums inline-flex items-center gap-1 rounded-full bg-[var(--bg-band)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                                    No contact {formatDurationCompact(sinceContactMs)}
                                   </span>
                                 )}
                               </div>

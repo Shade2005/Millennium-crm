@@ -66,12 +66,13 @@ function initials(name: string): string {
 
 let cachedUser: AdvisorDTO | null = null;
 let cachedAdvisors: AdvisorDTO[] = [];
+let cachedFollowupsBadge = 0;
 
 export function AppShell({
   children,
   serviceCounts,
-  untouchedCount = 0,
-  overdueCount = 0,
+  untouchedCount,
+  overdueCount,
   requireAdminPage = false,
   onUserLoaded,
   onSelectLead,
@@ -217,8 +218,16 @@ export function AppShell({
                 : pathname.startsWith(item.href);
             const isPending = pendingHref === item.href;
             const isActive = pendingHref ? isPending : isCurrentRoute;
+            const hasLiveBadgeCounts =
+              untouchedCount !== undefined || overdueCount !== undefined;
+            const computedFollowupsBadge = hasLiveBadgeCounts
+              ? (overdueCount ?? 0) + (untouchedCount ?? 0)
+              : cachedFollowupsBadge;
+            if (hasLiveBadgeCounts && computedFollowupsBadge !== cachedFollowupsBadge) {
+              cachedFollowupsBadge = computedFollowupsBadge;
+            }
             const badge =
-              item.badgeKey === "overdue" ? overdueCount + untouchedCount : 0;
+              item.badgeKey === "overdue" ? computedFollowupsBadge : 0;
 
             return (
               <Link
@@ -228,23 +237,29 @@ export function AppShell({
                   setMobileOpen(false);
                   if (!isCurrentRoute) setPendingHref(item.href);
                 }}
-                className={`flex h-9 items-center justify-between rounded-lg px-2.5 text-[14px] transition-[background-color,color] duration-150 ${
+                className={`relative flex h-9 items-center justify-between rounded-lg px-2.5 text-[14px] transition-[background-color,color] duration-150 ${
                   isActive
-                    ? "bg-[var(--bg-band)] font-medium text-[var(--text-primary)]"
+                    ? "bg-[var(--brand-blue-soft)] font-medium text-[var(--brand-blue)]"
                     : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                 }`}
               >
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[var(--brand-blue)]"
+                  />
+                )}
                 <span className="flex items-center gap-2.5">
                   <Icon
                     className={`h-4 w-4 ${
-                      isActive ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"
+                      isActive ? "text-[var(--brand-blue)]" : "text-[var(--text-muted)]"
                     }`}
                     strokeWidth={1.5}
                   />
                   <span>{item.label}</span>
                 </span>
                 {badge > 0 && (
-                  <span className="tabular-nums text-[13px] font-medium text-[var(--accent)]">
+                  <span className="tabular-nums rounded-full bg-[var(--brand-red-soft)] px-1.5 py-0.5 text-[12px] font-semibold text-[var(--brand-red)]">
                     {badge}
                   </span>
                 )}
@@ -369,14 +384,18 @@ export function AppShell({
       {pendingHref && (
         <div
           aria-hidden="true"
-          className="fixed inset-x-0 top-0 z-[120] h-[2px] overflow-hidden bg-[var(--border-hairline)]"
+          className="fixed inset-x-0 top-0 z-[120] h-[2.5px] overflow-hidden bg-[var(--brand-blue-soft)]"
         >
-          <div className="h-full w-1/2 animate-pulse bg-[var(--bg-obsidian)]" />
+          <div className="h-full w-1/2 animate-pulse bg-[var(--brand-blue)]" />
         </div>
       )}
       {/* Desktop Sidebar */}
       <aside className="hidden w-[240px] shrink-0 border-r border-[var(--border-hairline)] lg:block">
-        <div className="scrollbar-hover-only sticky top-0 h-dvh overflow-y-auto">
+        <div className="flex h-[3px] w-full" aria-hidden="true">
+          <span className="h-full w-[72%] bg-[var(--brand-blue)]" />
+          <span className="h-full w-[28%] bg-[var(--brand-red)]" />
+        </div>
+        <div className="scrollbar-hover-only sticky top-0 h-[calc(100dvh-3px)] overflow-y-auto">
           {sidebarContent}
         </div>
       </aside>

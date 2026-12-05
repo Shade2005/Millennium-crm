@@ -122,7 +122,7 @@ export function WeeklyLeadsChart({ data }: { data: WeeklyPoint[] }) {
                 width="14"
                 height={currH}
                 rx="3"
-                fill="#181817"
+                fill="#16449E"
               />
               <text
                 x={groupX + 16}
@@ -185,7 +185,7 @@ export function RadialTickGauge({
             y1={t.y1}
             x2={t.x2}
             y2={t.y2}
-            stroke={t.active ? "#181817" : "rgba(24, 24, 23, 0.16)"}
+            stroke={t.active ? "#16449E" : "rgba(24, 24, 23, 0.16)"}
             strokeWidth="2.5"
             strokeLinecap="round"
           />
@@ -239,11 +239,11 @@ export function RevenueSpendChart({ data }: { data: ServiceBreakdownRow[] }) {
       <div className="flex items-center justify-between text-[13px] text-[var(--text-muted)]">
         <div className="flex items-center gap-4">
           <span className="flex items-center gap-1.5 text-[var(--text-primary)]">
-            <span className="h-2.5 w-2.5 rounded-xs bg-[var(--bg-obsidian)]" />
+            <span className="h-2.5 w-2.5 rounded-xs bg-[var(--brand-blue)]" />
             Retainer revenue
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs bg-[var(--border-strong)]" />
+            <span className="h-2.5 w-2.5 rounded-xs bg-[var(--brand-red)]" />
             Meta ad spend
           </span>
         </div>
@@ -272,14 +272,14 @@ export function RevenueSpendChart({ data }: { data: ServiceBreakdownRow[] }) {
               <div className="space-y-1">
                 <div className="h-2.5 w-full overflow-hidden rounded-sm bg-[var(--bg-subtle)]">
                   <div
-                    className="h-full rounded-sm bg-[var(--bg-obsidian)] transition-[width] duration-300"
+                    className="h-full rounded-sm bg-[var(--brand-blue)] transition-[width] duration-300"
                     style={{ width: `${revPct}%` }}
                   />
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="h-1.5 flex-1 overflow-hidden rounded-sm bg-[var(--bg-subtle)]">
                     <div
-                      className="h-full rounded-sm bg-[var(--border-strong)] transition-[width] duration-300"
+                      className="h-full rounded-sm bg-[var(--brand-red)]/85 transition-[width] duration-300"
                       style={{ width: `${spendPct}%` }}
                     />
                   </div>

@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   FileText,
   Send,
-  Calendar,
   ChevronLeft,
   ChevronRight,
   Link2,
@@ -39,6 +38,7 @@ import { useDialogLightDismiss } from "@/lib/validation";
 import { useToast } from "@/components/ToastProvider";
 import { DrawerSkeleton } from "@/components/Skeletons";
 import { SelectDropdown } from "@/components/SelectDropdown";
+import { DateTimePicker } from "@/components/DateTimePicker";
 import { getLiveSlaState, useLiveClock } from "@/lib/useLiveSla";
 import type {
   ActivityDTO,
@@ -999,27 +999,24 @@ export function LeadDetailDrawer({
                     <label className="mb-1 block text-[12px] text-[var(--text-muted)]">
                       Next follow-up
                     </label>
-                    <div className="flex items-center gap-2">
-                      <Calendar className="h-4 w-4 text-[var(--text-muted)]" strokeWidth={1.5} />
-                      <input
-                        key={`fu-${lead.id}-${lead.nextFollowupAt || ""}`}
-                        type="datetime-local"
-                        defaultValue={
-                          lead.nextFollowupAt
-                            ? new Date(lead.nextFollowupAt).toISOString().slice(0, 16)
-                            : ""
-                        }
-                        onBlur={(e) => {
-                          if (e.target.value) {
-                            patchLead(
-                              { nextFollowupAt: new Date(e.target.value).toISOString() },
-                              { toastMessage: "Follow-up scheduled" }
-                            );
+                    <DateTimePicker
+                      mode="datetime"
+                      value={lead.nextFollowupAt || null}
+                      ariaLabel="Next follow-up date and time"
+                      placeholder="Schedule next follow-up..."
+                      onChange={(iso) => {
+                        const prev = lead.nextFollowupAt;
+                        patchLead(
+                          { nextFollowupAt: iso },
+                          {
+                            toastMessage: iso
+                              ? "Follow-up scheduled"
+                              : "Follow-up cleared",
+                            undoPayload: { nextFollowupAt: prev },
                           }
-                        }}
-                        className="flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px]"
-                      />
-                    </div>
+                        );
+                      }}
+                    />
                   </div>
                 </div>
 
@@ -1285,12 +1282,12 @@ export function LeadDetailDrawer({
                             >
                               Expiry date (optional)
                             </label>
-                            <input
-                              id="new-doc-expiry"
-                              type="date"
-                              value={newDocExpiry}
-                              onChange={(e) => setNewDocExpiry(e.target.value)}
-                              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px]"
+                            <DateTimePicker
+                              mode="date"
+                              value={newDocExpiry || null}
+                              ariaLabel="Document expiry date"
+                              placeholder="Optional expiry date"
+                              onChange={(val) => setNewDocExpiry(val || "")}
                             />
                           </div>
                         </div>
@@ -1381,17 +1378,19 @@ export function LeadDetailDrawer({
                                   <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-muted)]">
                                     <span>{doc.required ? "Required" : "Optional"}</span>
                                     <span>·</span>
-                                    <label className="inline-flex items-center gap-1">
+                                    <div className="inline-flex items-center gap-1.5">
                                       <span>Expiry</span>
-                                      <input
-                                        type="date"
-                                        defaultValue={doc.expiryDate || ""}
-                                        onBlur={(e) =>
-                                          updateDocumentExpiry(doc.id, e.target.value)
+                                      <DateTimePicker
+                                        mode="date"
+                                        size="sm"
+                                        value={doc.expiryDate || null}
+                                        ariaLabel={`Expiry date for ${doc.label}`}
+                                        placeholder="Set date"
+                                        onChange={(val) =>
+                                          updateDocumentExpiry(doc.id, val || "")
                                         }
-                                        className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[12px] text-[var(--text-primary)]"
                                       />
-                                    </label>
+                                    </div>
                                   </div>
                                 </div>
                               </div>

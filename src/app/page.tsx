@@ -15,6 +15,7 @@ import {
   TableRowsSkeleton,
 } from "@/components/Skeletons";
 import { formatAed, SERVICE_LIST, SERVICES, type ServiceKey } from "@/lib/domain";
+import { useLiveClock } from "@/lib/useLiveSla";
 import type { AdvisorDTO, LeadSummaryDTO } from "@/types/crm";
 
 interface DashboardData {
@@ -60,6 +61,7 @@ interface DashboardData {
 }
 
 export default function OverviewPage() {
+  const nowMs = useLiveClock(15000);
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [leads, setLeads] = useState<LeadSummaryDTO[]>([]);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>([]);
@@ -128,10 +130,14 @@ export default function OverviewPage() {
   const untouchedCount = visibleLeads.filter(
     (l) => !l.firstContactedAt && l.stage !== "Lost"
   ).length;
-  const overdueCount =
-    dashboard?.priorityQueue.filter(
-      (p) => p.priorityType === "SLA" || p.priorityType === "OVERDUE"
-    ).length ?? 0;
+  const overdueCount = visibleLeads.filter(
+    (l) =>
+      nowMs > 0 &&
+      l.firstContactedAt &&
+      l.stage !== "Lost" &&
+      l.nextFollowupAt &&
+      new Date(l.nextFollowupAt).getTime() < nowMs
+  ).length;
 
   const filteredTableLeads = useMemo(
     () =>

@@ -31,6 +31,17 @@ export function useLiveClock(intervalMs = 15000): number {
   return nowMs;
 }
 
+export function formatDurationCompact(ms: number): string {
+  const totalMins = Math.max(0, Math.floor(ms / 60000));
+  if (totalMins < 1) return "<1m";
+  const days = Math.floor(totalMins / (60 * 24));
+  const hours = Math.floor((totalMins % (60 * 24)) / 60);
+  const mins = totalMins % 60;
+  if (days > 0) return `${days}d ${hours}h ${mins}m`;
+  if (hours > 0) return `${hours}h ${mins}m`;
+  return `${mins}m`;
+}
+
 export function getLiveSlaState(
   createdAt: string,
   firstContactedAt: string | null,
@@ -52,14 +63,11 @@ export function getLiveSlaState(
   const elapsedMinutes = Math.floor(elapsedMs / 60000);
 
   if (elapsedMs > SLA_LIMIT_MS) {
-    const hours = Math.floor(elapsedMinutes / 60);
-    const mins = elapsedMinutes % 60;
+    const duration = formatDurationCompact(elapsedMs);
     const label =
-      hours >= 24
-        ? `${Math.floor(hours / 24)}d ${hours % 24}h over SLA`
-        : hours > 0
-        ? `${hours}h ${mins}m waiting`
-        : `${elapsedMinutes}m waiting`;
+      elapsedMinutes >= 60 * 24
+        ? `${duration} over SLA`
+        : `${duration} waiting`;
     return {
       active: true,
       breached: true,

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -143,6 +143,57 @@ function PipelineContent() {
   const [hiddenLeadIds, setHiddenLeadIds] = useState<Set<number>>(new Set());
   const [addOpen, setAddOpen] = useState(searchParams.get("add") === "1");
   const [dragLeadId, setDragLeadId] = useState<number | null>(null);
+  const kanbanScrollRef = useRef<HTMLDivElement>(null);
+  const dragPointerXRef = useRef<number | null>(null);
+
+  // Smooth horizontal edge auto-scroll when dragging a card near left/right edge
+  useEffect(() => {
+    if (dragLeadId === null) {
+      dragPointerXRef.current = null;
+      return;
+    }
+
+    function handleDragOver(e: DragEvent) {
+      dragPointerXRef.current = e.clientX;
+    }
+
+    function handleDragEnd() {
+      dragPointerXRef.current = null;
+    }
+
+    window.addEventListener("dragover", handleDragOver);
+    window.addEventListener("dragend", handleDragEnd);
+    window.addEventListener("drop", handleDragEnd);
+
+    let rafId = 0;
+    const EDGE_ZONE = 120;
+    const MAX_SPEED = 22;
+
+    const tick = () => {
+      const container = kanbanScrollRef.current;
+      const x = dragPointerXRef.current;
+      if (container && x !== null) {
+        const rect = container.getBoundingClientRect();
+        if (x > rect.right - EDGE_ZONE) {
+          const intensity = Math.min(1, Math.max(0, (x - (rect.right - EDGE_ZONE)) / EDGE_ZONE));
+          container.scrollLeft += Math.round(4 + intensity * MAX_SPEED);
+        } else if (x < rect.left + EDGE_ZONE) {
+          const intensity = Math.min(1, Math.max(0, (rect.left + EDGE_ZONE - x) / EDGE_ZONE));
+          container.scrollLeft -= Math.round(4 + intensity * MAX_SPEED);
+        }
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("dragover", handleDragOver);
+      window.removeEventListener("dragend", handleDragEnd);
+      window.removeEventListener("drop", handleDragEnd);
+    };
+  }, [dragLeadId]);
   const [currentUser, setCurrentUser] = useState<AdvisorDTO | null>(null);
   const [stageGate, setStageGate] = useState<StageGatePrompt | null>(null);
 
@@ -422,6 +473,14 @@ function PipelineContent() {
   const untouchedCount = visibleLeads.filter(
     (l) => !l.firstContactedAt && l.stage !== "Lost"
   ).length;
+  const overdueCount = visibleLeads.filter(
+    (l) =>
+      nowMs > 0 &&
+      l.firstContactedAt &&
+      l.stage !== "Lost" &&
+      l.nextFollowupAt &&
+      new Date(l.nextFollowupAt).getTime() < nowMs
+  ).length;
   const missingDocsCount = visibleLeads.filter(
     (l) => l.docSummary.missing > 0
   ).length;
@@ -443,6 +502,7 @@ function PipelineContent() {
     <AppShell
       serviceCounts={serviceCounts}
       untouchedCount={untouchedCount}
+      overdueCount={overdueCount}
       onUserLoaded={setCurrentUser}
       onSelectLead={(id) => selectLead(id)}
       onAddLead={() => setAddOpen(true)}
@@ -733,7 +793,12 @@ function PipelineContent() {
           )
         ) : viewMode === "kanban" ? (
           <div
+            ref={kanbanScrollRef}
             key={boardTransitionKey}
+            onDragOver={(e) => {
+              e.preventDefault();
+              dragPointerXRef.current = e.clientX;
+            }}
             className="animate-fade-in kanban-scroll flex min-h-0 flex-1 overflow-y-hidden px-6 pt-5 pb-3"
           >
             <div className="flex h-full min-w-max flex-1 gap-4">
@@ -786,10 +851,7 @@ function PipelineContent() {
                                 : "border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:-translate-y-[1px] hover:border-[var(--border-strong)] hover:shadow-xs"
                             }`}
                           >
-                            <div className="flex items-start justify-between gap-2">
-                              <h3 className="text-[15px] font-medium leading-snug">
-                                {card.fullName}
-                              </h3>
+                            <div className="space-y-1.5">
                               {liveSla.active && (
                                 <span
                                   title={
@@ -797,7 +859,7 @@ function PipelineContent() {
                                       ? "15m SLA breached"
                                       : "Live 15m SLA countdown"
                                   }
-                                  className={`tabular-nums inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${
+                                  className={`tabular-nums inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
                                     isSelected
                                       ? "bg-white/15 text-white"
                                       : liveSla.breached
@@ -807,10 +869,13 @@ function PipelineContent() {
                                       : "bg-[var(--bg-band)] text-[var(--text-secondary)]"
                                   }`}
                                 >
-                                  <Clock className="h-2.5 w-2.5" strokeWidth={1.75} />
-                                  {liveSla.label}
+                                  <Clock className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                                  <span className="truncate">{liveSla.label}</span>
                                 </span>
                               )}
+                              <h3 className="break-words text-[15px] font-medium leading-snug">
+                                {card.fullName}
+                              </h3>
                             </div>
 
                             <p
