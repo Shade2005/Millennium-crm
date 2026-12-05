@@ -447,7 +447,13 @@ function PipelineContent() {
       onSelectLead={(id) => selectLead(id)}
       onAddLead={() => setAddOpen(true)}
     >
-      <div className="flex min-h-full flex-1 flex-col">
+      <div
+        className={`flex flex-1 flex-col ${
+          viewMode === "kanban"
+            ? "h-[calc(100dvh-57px)] overflow-hidden lg:h-dvh"
+            : "min-h-full"
+        }`}
+      >
         {/* Top Utility Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-6 py-3.5">
           <div className="flex flex-1 flex-wrap items-center gap-3">
@@ -728,9 +734,9 @@ function PipelineContent() {
         ) : viewMode === "kanban" ? (
           <div
             key={boardTransitionKey}
-            className="animate-fade-in flex flex-1 overflow-x-auto px-6 py-6"
+            className="animate-fade-in kanban-scroll flex min-h-0 flex-1 overflow-y-hidden px-6 pt-5 pb-3"
           >
-            <div className="flex min-h-full min-w-max flex-1 gap-4">
+            <div className="flex h-full min-w-max flex-1 gap-4">
               {columns.map((col) => {
                 const colLeads = filteredLeads.filter(
                   (l) => mapStageToUnified(l.stage) === col
@@ -747,9 +753,9 @@ function PipelineContent() {
                         setDragLeadId(null);
                       }
                     }}
-                    className="flex w-[276px] shrink-0 flex-col gap-3"
+                    className="flex h-full w-[276px] shrink-0 flex-col gap-3"
                   >
-                    <div className="flex items-center justify-between px-1">
+                    <div className="flex shrink-0 items-center justify-between px-1">
                       <h2 className="text-[16px] font-medium text-[var(--text-primary)]">
                         {col}
                       </h2>
@@ -759,7 +765,7 @@ function PipelineContent() {
                       </span>
                     </div>
 
-                    <div className="flex min-h-[360px] flex-1 flex-col gap-3 rounded-xl bg-[var(--bg-subtle)] p-2">
+                    <div className="scrollbar-hover-only flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-xl bg-[var(--bg-subtle)] p-2">
                       {colLeads.map((card) => {
                         const isSelected = selectedLeadId === card.id;
                         const liveSla = getLiveSlaState(

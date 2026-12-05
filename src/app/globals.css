@@ -87,6 +87,32 @@
   background-color: rgba(24, 24, 23, 0.16);
 }
 
+.kanban-scroll {
+  overflow-x: scroll;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(24, 24, 23, 0.28) rgba(24, 24, 23, 0.05);
+}
+
+.kanban-scroll::-webkit-scrollbar {
+  height: 8px;
+}
+
+.kanban-scroll::-webkit-scrollbar-track {
+  background: rgba(24, 24, 23, 0.05);
+  border-radius: 9999px;
+}
+
+.kanban-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(24, 24, 23, 0.26);
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background-clip: content-box;
+}
+
+.kanban-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(24, 24, 23, 0.45);
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
