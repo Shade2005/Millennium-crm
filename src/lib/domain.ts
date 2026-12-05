@@ -34,25 +34,33 @@ export interface ServiceDefinition {
   defaultChecklist: { label: string; required: boolean }[];
 }
 
+// Canonical 7-stage pipeline used across Kanban boards and stage dropdowns
+export const UNIFIED_STAGES = [
+  "New Lead",
+  "Contacted",
+  "Qualified / Assessment",
+  "Retainer Paid",
+  "Processing / Filed",
+  "Approved / Closed",
+  "Lost",
+] as const;
+
+const CANONICAL_STAGES: string[] = [...UNIFIED_STAGES];
+const CANONICAL_WON_STAGES: string[] = [
+  "Retainer Paid",
+  "Processing / Filed",
+  "Approved / Closed",
+];
+
 export const SERVICES: Record<ServiceKey, ServiceDefinition> = {
   STUDY: {
     key: "STUDY",
     label: "Study Abroad",
     shortLabel: "Study",
     keyword: "STUDY",
-    stages: [
-      "New Lead",
-      "Contacted",
-      "Counseling Done",
-      "Uni Shortlist",
-      "Retainer Paid",
-      "Docs Collection",
-      "Applied",
-      "Approved",
-      "Lost",
-    ],
+    stages: CANONICAL_STAGES,
     retainerStage: "Retainer Paid",
-    closedWonStages: ["Retainer Paid", "Docs Collection", "Applied", "Approved"],
+    closedWonStages: CANONICAL_WON_STAGES,
     defaultDealAed: 4500,
     defaultChecklist: [
       { label: "Passport (valid 12+ months)", required: true },
@@ -69,18 +77,9 @@ export const SERVICES: Record<ServiceKey, ServiceDefinition> = {
     label: "Work Abroad",
     shortLabel: "Work",
     keyword: "WORK",
-    stages: [
-      "New Lead",
-      "Contacted",
-      "Eligibility & CV",
-      "Retainer Paid",
-      "Interview Prep",
-      "Offer & Visa",
-      "Relocated",
-      "Lost",
-    ],
+    stages: CANONICAL_STAGES,
     retainerStage: "Retainer Paid",
-    closedWonStages: ["Retainer Paid", "Interview Prep", "Offer & Visa", "Relocated"],
+    closedWonStages: CANONICAL_WON_STAGES,
     defaultDealAed: 7500,
     defaultChecklist: [
       { label: "Passport", required: true },
@@ -97,18 +96,9 @@ export const SERVICES: Record<ServiceKey, ServiceDefinition> = {
     label: "Immigration & Residency",
     shortLabel: "Immigration",
     keyword: "PR",
-    stages: [
-      "New Lead",
-      "Contacted",
-      "Assessment Done",
-      "Retainer Paid",
-      "Doc Verification",
-      "Filed",
-      "Approved",
-      "Lost",
-    ],
+    stages: CANONICAL_STAGES,
     retainerStage: "Retainer Paid",
-    closedWonStages: ["Retainer Paid", "Doc Verification", "Filed", "Approved"],
+    closedWonStages: CANONICAL_WON_STAGES,
     defaultDealAed: 14500,
     defaultChecklist: [
       { label: "Passport & Family Passports", required: true },
@@ -125,18 +115,9 @@ export const SERVICES: Record<ServiceKey, ServiceDefinition> = {
     label: "Visit Visas",
     shortLabel: "Visit",
     keyword: "VISIT",
-    stages: [
-      "New Lead",
-      "Contacted",
-      "Risk Check",
-      "Retainer Paid",
-      "Docs Ready",
-      "Submitted",
-      "Decision",
-      "Lost",
-    ],
+    stages: CANONICAL_STAGES,
     retainerStage: "Retainer Paid",
-    closedWonStages: ["Retainer Paid", "Docs Ready", "Submitted", "Decision"],
+    closedWonStages: CANONICAL_WON_STAGES,
     defaultDealAed: 2200,
     defaultChecklist: [
       { label: "Passport (valid 6+ months)", required: true },
@@ -156,20 +137,12 @@ export const SERVICE_LIST: ServiceDefinition[] = [
   SERVICES.VISIT,
 ];
 
-// Unified 6-column sales pipeline when viewing "All Services"
-export const UNIFIED_STAGES = [
-  "New Lead",
-  "Contacted",
-  "Qualified / Assessment",
-  "Retainer Paid",
-  "Processing / Filed",
-  "Approved / Closed",
-] as const;
-
 export function mapStageToUnified(stage: string): (typeof UNIFIED_STAGES)[number] {
   if (stage === "New Lead") return "New Lead";
   if (stage === "Contacted") return "Contacted";
+  if (stage === "Lost") return "Lost";
   if (
+    stage === "Qualified / Assessment" ||
     stage === "Counseling Done" ||
     stage === "Uni Shortlist" ||
     stage === "Eligibility & CV" ||
@@ -180,6 +153,7 @@ export function mapStageToUnified(stage: string): (typeof UNIFIED_STAGES)[number
   }
   if (stage === "Retainer Paid") return "Retainer Paid";
   if (
+    stage === "Processing / Filed" ||
     stage === "Docs Collection" ||
     stage === "Applied" ||
     stage === "Interview Prep" ||

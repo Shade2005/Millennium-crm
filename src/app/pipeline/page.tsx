@@ -98,6 +98,7 @@ const BUILTIN_VIEWS: SavedView[] = [
 const SAVED_VIEWS_STORAGE_KEY = "millennium_crm_saved_views_v1";
 
 const FILING_STAGES = new Set([
+  "Processing / Filed",
   "Applied",
   "Filed",
   "Submitted",
@@ -382,18 +383,7 @@ function PipelineContent() {
     targetColumn: string,
     skipGate = false
   ) {
-    let concreteStage = targetColumn;
-    if (service === "ALL") {
-      const stages = SERVICES[lead.service].stages;
-      if (targetColumn === "New Lead") concreteStage = "New Lead";
-      else if (targetColumn === "Contacted") concreteStage = "Contacted";
-      else if (targetColumn === "Qualified / Assessment") {
-        concreteStage = stages[2] || "Contacted";
-      } else if (targetColumn === "Retainer Paid") concreteStage = "Retainer Paid";
-      else if (targetColumn === "Processing / Filed") {
-        concreteStage = stages[5] || "Retainer Paid";
-      } else concreteStage = stages[stages.length - 2] || "Approved";
-    }
+    const concreteStage = targetColumn;
 
     if (concreteStage === lead.stage) return;
 
@@ -739,10 +729,8 @@ function PipelineContent() {
           <div key={boardTransitionKey} className="animate-fade-in overflow-x-auto px-6 py-6">
             <div className="flex min-w-max gap-4">
               {columns.map((col) => {
-                const colLeads = filteredLeads.filter((l) =>
-                  service === "ALL"
-                    ? mapStageToUnified(l.stage) === col
-                    : l.stage === col
+                const colLeads = filteredLeads.filter(
+                  (l) => mapStageToUnified(l.stage) === col
                 );
 
                 return (
