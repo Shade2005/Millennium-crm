@@ -54,6 +54,12 @@ export function AddLeadModal({
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState("");
+  const [touched, setTouched] = useState({
+    fullName: false,
+    phone: false,
+    email: false,
+  });
+  const [submitAttempted, setSubmitAttempted] = useState(false);
 
   // Track manual overrides so auto-inference never fights user edits
   const [corridorTouched, setCorridorTouched] = useState(false);
@@ -67,8 +73,46 @@ export function AddLeadModal({
       setLanguageTouched(false);
       setAutoHint("");
       setServerError("");
+      setTouched({ fullName: false, phone: false, email: false });
+      setSubmitAttempted(false);
     }
   }, [open, defaultService]);
+
+  // Live field validation
+  const nameError = useMemo(() => {
+    const trimmed = fullName.trim();
+    if (!trimmed) return "First / full name is required.";
+    if (trimmed.length < 2) return "Name must be at least 2 characters.";
+    return "";
+  }, [fullName]);
+
+  const phoneError = useMemo(() => {
+    const trimmed = phone.trim();
+    if (!trimmed) return "Phone / WhatsApp number is required.";
+    if (/[a-zA-Z]/.test(trimmed)) return "Phone number cannot contain letters.";
+    const compact = trimmed.replace(/[\s\-()]/g, "");
+    if (!compact.startsWith("+")) {
+      return "Start with a country code, e.g. +971504760038.";
+    }
+    if (!/^\+[1-9]\d{6,14}$/.test(compact)) {
+      return "Enter a valid number with country code (7–15 digits, e.g. +971504760038).";
+    }
+    return "";
+  }, [phone]);
+
+  const emailError = useMemo(() => {
+    const trimmed = email.trim();
+    if (!trimmed) return "";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed)) {
+      return "Enter a valid email address (e.g. name@domain.com).";
+    }
+    return "";
+  }, [email]);
+
+  const showNameError = (touched.fullName || submitAttempted) && Boolean(nameError);
+  const showPhoneError = (touched.phone || submitAttempted) && Boolean(phoneError);
+  const showEmailError = (touched.email || submitAttempted) && Boolean(emailError);
+  const isFormValid = !nameError && !phoneError && !emailError;
 
   // Phone-prefix & campaign auto-inference
   useEffect(() => {
@@ -114,8 +158,9 @@ export function AddLeadModal({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setServerError("");
-    if (!formRef.current?.checkValidity()) {
-      formRef.current?.reportValidity();
+    setSubmitAttempted(true);
+    setTouched({ fullName: true, phone: true, email: true });
+    if (!isFormValid) {
       return;
     }
 
@@ -125,9 +170,9 @@ export function AddLeadModal({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          fullName,
-          phone,
-          email,
+          fullName: fullName.trim(),
+          phone: phone.trim(),
+          email: email.trim(),
           service,
           source,
           corridor,
@@ -232,7 +277,7 @@ export function AddLeadModal({
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label htmlFor="lead-fullname" className="mb-1 block text-[13px] font-medium">
-              Full name
+              Full name <span className="text-[var(--status-danger)]">*</span>
             </label>
             <input
               id="lead-fullname"
@@ -240,20 +285,34 @@ export function AddLeadModal({
               required
               minLength={2}
               value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              data-error="lead-fullname-err"
+              onChange={(e) => {
+                setFullName(e.target.value);
+                setTouched((prev) => ({ ...prev, fullName: true }));
+              }}
+              onBlur={() => setTouched((prev) => ({ ...prev, fullName: true }))}
+              aria-invalid={showNameError}
+              aria-describedby={showNameError ? "lead-fullname-err" : undefined}
               placeholder="Amina Al Mansoori"
-              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-[14px] outline-none focus:border-[var(--bg-obsidian)]"
+              className={`w-full rounded-lg border px-3 py-2 text-[14px] outline-none ${
+                showNameError
+                  ? "border-[var(--status-danger)] bg-[var(--status-danger-bg)] focus:border-[var(--status-danger)]"
+                  : "border-[var(--border-strong)] bg-[var(--bg-canvas)] focus:border-[var(--bg-obsidian)]"
+              }`}
             />
-            <div id="lead-fullname-err" className="field-error">
-              <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
-              <span>Enter the client full name.</span>
-            </div>
+            {showNameError && (
+              <div
+                id="lead-fullname-err"
+                className="mt-1 flex items-center gap-1.5 text-[12px] text-[var(--status-danger)]"
+              >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+                <span>{nameError}</span>
+              </div>
+            )}
           </div>
 
           <div>
             <label htmlFor="lead-phone" className="mb-1 block text-[13px] font-medium">
-              WhatsApp / phone
+              WhatsApp / phone <span className="text-[var(--status-danger)]">*</span>
             </label>
             <span id="lead-phone-hint" className="mb-1 block text-[12px] text-[var(--text-muted)]">
               Include country code, e.g. +971504760038
@@ -262,18 +321,32 @@ export function AddLeadModal({
               id="lead-phone"
               type="tel"
               required
-              minLength={7}
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              aria-describedby="lead-phone-hint"
-              data-error="lead-phone-err"
+              onChange={(e) => {
+                setPhone(e.target.value);
+                setTouched((prev) => ({ ...prev, phone: true }));
+              }}
+              onBlur={() => setTouched((prev) => ({ ...prev, phone: true }))}
+              aria-invalid={showPhoneError}
+              aria-describedby={
+                showPhoneError ? "lead-phone-hint lead-phone-err" : "lead-phone-hint"
+              }
               placeholder="+971501234567"
-              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-[14px] outline-none focus:border-[var(--bg-obsidian)]"
+              className={`w-full rounded-lg border px-3 py-2 text-[14px] outline-none ${
+                showPhoneError
+                  ? "border-[var(--status-danger)] bg-[var(--status-danger-bg)] focus:border-[var(--status-danger)]"
+                  : "border-[var(--border-strong)] bg-[var(--bg-canvas)] focus:border-[var(--bg-obsidian)]"
+              }`}
             />
-            <div id="lead-phone-err" className="field-error">
-              <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
-              <span>Enter a valid phone number with country code.</span>
-            </div>
+            {showPhoneError && (
+              <div
+                id="lead-phone-err"
+                className="mt-1 flex items-center gap-1.5 text-[12px] text-[var(--status-danger)]"
+              >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+                <span>{phoneError}</span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -358,15 +431,29 @@ export function AddLeadModal({
               id="lead-email"
               type="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              data-error="lead-email-err"
+              onChange={(e) => {
+                setEmail(e.target.value);
+                setTouched((prev) => ({ ...prev, email: true }));
+              }}
+              onBlur={() => setTouched((prev) => ({ ...prev, email: true }))}
+              aria-invalid={showEmailError}
+              aria-describedby={showEmailError ? "lead-email-err" : undefined}
               placeholder="client@example.com"
-              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-[14px] outline-none focus:border-[var(--bg-obsidian)]"
+              className={`w-full rounded-lg border px-3 py-2 text-[14px] outline-none ${
+                showEmailError
+                  ? "border-[var(--status-danger)] bg-[var(--status-danger-bg)] focus:border-[var(--status-danger)]"
+                  : "border-[var(--border-strong)] bg-[var(--bg-canvas)] focus:border-[var(--bg-obsidian)]"
+              }`}
             />
-            <div id="lead-email-err" className="field-error">
-              <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
-              <span>Enter an email address in the format name@domain.com.</span>
-            </div>
+            {showEmailError && (
+              <div
+                id="lead-email-err"
+                className="mt-1 flex items-center gap-1.5 text-[12px] text-[var(--status-danger)]"
+              >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+                <span>{emailError}</span>
+              </div>
+            )}
           </div>
 
           <div>
@@ -407,8 +494,8 @@ export function AddLeadModal({
           </button>
           <button
             type="submit"
-            disabled={submitting}
-            className="rounded-lg bg-[var(--bg-obsidian)] px-4 py-2 text-[14px] font-medium text-white transition-[opacity] duration-150 hover:opacity-90 disabled:opacity-50"
+            disabled={submitting || !isFormValid}
+            className="rounded-lg bg-[var(--bg-obsidian)] px-4 py-2 text-[14px] font-medium text-white transition-[opacity] duration-150 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
           >
             {submitting ? "Creating..." : "Create & auto-route"}
           </button>

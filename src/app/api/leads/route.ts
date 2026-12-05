@@ -7,11 +7,27 @@ import { requireAuth } from "@/lib/auth";
 import { createLeadWithDefaults } from "@/lib/lead-service";
 import type { LeadSource, ServiceKey } from "@/lib/domain";
 
+const PHONE_REGEX = /^\+[1-9]\d{6,14}$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
 const createLeadSchema = z.object({
-  fullName: z.string().min(2),
-  phone: z.string().min(5),
+  fullName: z.string().trim().min(2, "Full name is required (at least 2 characters)."),
+  phone: z
+    .string()
+    .trim()
+    .refine(
+      (val) => PHONE_REGEX.test(val.replace(/[\s\-()]/g, "")),
+      "Enter a valid phone number with country code (e.g. +971504760038)."
+    ),
   whatsapp: z.string().optional(),
-  email: z.string().optional(),
+  email: z
+    .string()
+    .trim()
+    .refine(
+      (val) => val === "" || EMAIL_REGEX.test(val),
+      "Enter a valid email address (e.g. name@domain.com)."
+    )
+    .optional(),
   service: z.enum(["STUDY", "WORK", "IMMIGRATION", "VISIT"]),
   stage: z.string().optional(),
   source: z
