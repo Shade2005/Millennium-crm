@@ -18,6 +18,8 @@
   --status-warn-bg: #fef3ec;
   --status-danger: #991b1b;
   --status-danger-bg: #fdf0f0;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @layer base {
@@ -46,6 +48,123 @@ dialog::backdrop {
   overscroll-behavior: contain;
   background-color: rgba(24, 24, 23, 0.38);
   backdrop-filter: blur(2px);
+  animation: crm-fade-only 220ms var(--ease-out-soft) both;
+}
+
+dialog.drawer-dialog[open] {
+  animation: crm-drawer-in 280ms var(--ease-out-expo) both;
+}
+
+dialog.modal-dialog[open] {
+  animation: crm-modal-in 240ms var(--ease-out-expo) both;
+}
+
+@keyframes crm-fade-only {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes crm-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes crm-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes crm-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes crm-drawer-in {
+  from {
+    opacity: 0.4;
+    transform: translateX(32px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes crm-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes crm-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.animate-fade-only {
+  animation: crm-fade-only 220ms var(--ease-out-soft) both;
+}
+
+.animate-fade-in {
+  animation: crm-fade-in 280ms var(--ease-out-expo) both;
+}
+
+.animate-card-in {
+  animation: crm-card-in 220ms var(--ease-out-soft) both;
+}
+
+.animate-modal-in {
+  animation: crm-modal-in 240ms var(--ease-out-expo) both;
+}
+
+.animate-drawer-in {
+  animation: crm-drawer-in 280ms var(--ease-out-expo) both;
+}
+
+.animate-toast-in {
+  animation: crm-toast-in 240ms var(--ease-out-expo) both;
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(24, 24, 23, 0.055) 25%,
+    rgba(24, 24, 23, 0.1) 50%,
+    rgba(24, 24, 23, 0.055) 75%
+  );
+  background-size: 200% 100%;
+  animation: crm-shimmer 1.6s ease-in-out infinite;
 }
 
 /* Responsive container-query table (modern-web-guidance: responsive-table) */

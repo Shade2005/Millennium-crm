@@ -1,14 +1,30 @@
 "use client";
 
-import React, { useRef, useState } from "react";
-import { X, AlertCircle } from "lucide-react";
-import { LANGUAGES, SERVICE_LIST, SOURCE_LABELS, type LeadSource, type ServiceKey } from "@/lib/domain";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { X, AlertCircle, Sparkles, AlertTriangle } from "lucide-react";
+import {
+  inferCorridorFromCampaign,
+  inferDefaultsFromPhone,
+  inferLanguageFromCampaign,
+  LANGUAGES,
+  normalizePhoneDigits,
+  SERVICE_LIST,
+  SERVICES,
+  SOURCE_LABELS,
+  type LeadSource,
+  type ServiceKey,
+} from "@/lib/domain";
 import { useAriaValidationSync, useDialogLightDismiss } from "@/lib/validation";
+import { useToast } from "@/components/ToastProvider";
+import { SelectDropdown } from "@/components/SelectDropdown";
+import type { LeadSummaryDTO } from "@/types/crm";
 
 interface AddLeadModalProps {
   open: boolean;
   onClose: () => void;
   onCreated: () => void;
+  onOpenExistingLead?: (leadId: number) => void;
+  existingLeads?: LeadSummaryDTO[];
   defaultService?: ServiceKey;
 }
 
@@ -16,10 +32,13 @@ export function AddLeadModal({
   open,
   onClose,
   onCreated,
+  onOpenExistingLead,
+  existingLeads = [],
   defaultService = "STUDY",
 }: AddLeadModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
+  const { toast } = useToast();
 
   useDialogLightDismiss(dialogRef, open, onClose);
   useAriaValidationSync(formRef, open);
@@ -35,6 +54,62 @@ export function AddLeadModal({
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState("");
+
+  // Track manual overrides so auto-inference never fights user edits
+  const [corridorTouched, setCorridorTouched] = useState(false);
+  const [languageTouched, setLanguageTouched] = useState(false);
+  const [autoHint, setAutoHint] = useState("");
+
+  useEffect(() => {
+    if (open) {
+      setService(defaultService);
+      setCorridorTouched(false);
+      setLanguageTouched(false);
+      setAutoHint("");
+      setServerError("");
+    }
+  }, [open, defaultService]);
+
+  // Phone-prefix & campaign auto-inference
+  useEffect(() => {
+    if (!open) return;
+
+    const phoneGuess = inferDefaultsFromPhone(phone, service);
+    if (phoneGuess) {
+      if (!corridorTouched && phoneGuess.corridor) setCorridor(phoneGuess.corridor);
+      if (!languageTouched && phoneGuess.language) setLanguage(phoneGuess.language);
+      setAutoHint(`Auto-filled from ${phoneGuess.countryLabel}`);
+      return;
+    }
+
+    if (campaignName && campaignName !== "Direct WhatsApp") {
+      const inferredCorridor = inferCorridorFromCampaign(campaignName);
+      const inferredLang = inferLanguageFromCampaign(campaignName);
+      if (!corridorTouched && inferredCorridor) setCorridor(inferredCorridor);
+      if (!languageTouched && inferredLang) setLanguage(inferredLang);
+      setAutoHint("Auto-filled from campaign name");
+      return;
+    }
+
+    setAutoHint("");
+  }, [phone, campaignName, service, open, corridorTouched, languageTouched]);
+
+  // Live duplicate lead detection by normalized phone digits
+  const duplicateLead = useMemo(() => {
+    const digits = normalizePhoneDigits(phone);
+    if (digits.length < 7) return null;
+    const tail = digits.slice(-9);
+    return (
+      existingLeads.find((l) => {
+        const lPhone = normalizePhoneDigits(l.phone);
+        const lWa = normalizePhoneDigits(l.whatsapp || "");
+        return (
+          (lPhone.length >= 7 && (lPhone === digits || lPhone.endsWith(tail))) ||
+          (lWa.length >= 7 && (lWa === digits || lWa.endsWith(tail)))
+        );
+      }) ?? null
+    );
+  }, [phone, existingLeads]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -67,10 +142,18 @@ export function AddLeadModal({
         return;
       }
 
+      toast({
+        message: `Created ${fullName}`,
+        description: `${SERVICES[service].shortLabel} · ${corridor}`,
+        tone: "success",
+      });
+
       setFullName("");
       setPhone("");
       setEmail("");
       setNotes("");
+      setCorridorTouched(false);
+      setLanguageTouched(false);
       onCreated();
       onClose();
     } catch {
@@ -85,12 +168,20 @@ export function AddLeadModal({
       ref={dialogRef}
       {...({ closedby: "any" } as Record<string, string>)}
       aria-labelledby="add-lead-title"
-      className="m-auto w-[min(540px,94vw)] rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0 text-[var(--text-primary)] shadow-2xl"
+      className="modal-dialog m-auto w-[min(540px,94vw)] rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0 text-[var(--text-primary)] shadow-2xl"
     >
       <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-6 py-4">
-        <h2 id="add-lead-title" className="text-[18px] font-semibold tracking-[-0.01em]">
-          Add new lead
-        </h2>
+        <div>
+          <h2 id="add-lead-title" className="text-[18px] font-semibold tracking-[-0.01em]">
+            Add new lead
+          </h2>
+          {autoHint && (
+            <div className="mt-0.5 inline-flex items-center gap-1 text-[12px] text-[var(--status-ok)]">
+              <Sparkles className="h-3 w-3" strokeWidth={1.75} />
+              <span>{autoHint}</span>
+            </div>
+          )}
+        </div>
         <button
           type="button"
           onClick={onClose}
@@ -106,6 +197,35 @@ export function AddLeadModal({
           <div className="flex items-center gap-2 rounded-lg bg-[var(--status-danger-bg)] px-3 py-2 text-[13px] text-[var(--status-danger)]">
             <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.5} />
             <span>{serverError}</span>
+          </div>
+        )}
+
+        {duplicateLead && (
+          <div className="animate-card-in flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--status-warn)]/25 bg-[var(--status-warn-bg)] px-3.5 py-2.5 text-[13px] text-[var(--status-warn)]">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
+              <div>
+                <div className="font-medium">
+                  Possible duplicate: {duplicateLead.fullName}
+                </div>
+                <div className="text-[12px] opacity-85">
+                  {SERVICES[duplicateLead.service].shortLabel} · {duplicateLead.stage} ·{" "}
+                  {duplicateLead.phone}
+                </div>
+              </div>
+            </div>
+            {onOpenExistingLead && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenExistingLead(duplicateLead.id);
+                }}
+                className="rounded-lg bg-[var(--bg-obsidian)] px-2.5 py-1 text-[12px] font-medium text-white hover:opacity-90"
+              >
+                Open existing case
+              </button>
+            )}
           </div>
         )}
 
@@ -162,36 +282,33 @@ export function AddLeadModal({
             <label htmlFor="lead-service" className="mb-1 block text-[13px] font-medium">
               Mobility service
             </label>
-            <select
+            <SelectDropdown
               id="lead-service"
               value={service}
-              onChange={(e) => setService(e.target.value as ServiceKey)}
-              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-[14px] outline-none focus:border-[var(--bg-obsidian)]"
-            >
-              {SERVICE_LIST.map((s) => (
-                <option key={s.key} value={s.key}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setService(val as ServiceKey)}
+              ariaLabel="Mobility service"
+              size="lg"
+              fullWidth
+              options={SERVICE_LIST.map((s) => ({ value: s.key, label: s.label }))}
+            />
           </div>
 
           <div>
             <label htmlFor="lead-language" className="mb-1 block text-[13px] font-medium">
               Preferred language
             </label>
-            <select
+            <SelectDropdown
               id="lead-language"
               value={language}
-              onChange={(e) => setLanguage(e.target.value)}
-              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-[14px] outline-none focus:border-[var(--bg-obsidian)]"
-            >
-              {LANGUAGES.map((lang) => (
-                <option key={lang} value={lang}>
-                  {lang}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => {
+                setLanguageTouched(true);
+                setLanguage(val);
+              }}
+              ariaLabel="Preferred language"
+              size="lg"
+              fullWidth
+              options={LANGUAGES.map((lang) => ({ value: lang, label: lang }))}
+            />
           </div>
         </div>
 
@@ -204,7 +321,10 @@ export function AddLeadModal({
               id="lead-corridor"
               type="text"
               value={corridor}
-              onChange={(e) => setCorridor(e.target.value)}
+              onChange={(e) => {
+                setCorridorTouched(true);
+                setCorridor(e.target.value);
+              }}
               placeholder="LKA -> DXB"
               className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-[14px] outline-none focus:border-[var(--bg-obsidian)]"
             />
@@ -214,18 +334,18 @@ export function AddLeadModal({
             <label htmlFor="lead-source" className="mb-1 block text-[13px] font-medium">
               Lead source
             </label>
-            <select
+            <SelectDropdown
               id="lead-source"
               value={source}
-              onChange={(e) => setSource(e.target.value as LeadSource)}
-              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-[14px] outline-none focus:border-[var(--bg-obsidian)]"
-            >
-              {Object.entries(SOURCE_LABELS).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setSource(val as LeadSource)}
+              ariaLabel="Lead source"
+              size="lg"
+              fullWidth
+              options={Object.entries(SOURCE_LABELS).map(([k, v]) => ({
+                value: k,
+                label: v,
+              }))}
+            />
           </div>
         </div>
 

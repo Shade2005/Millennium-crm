@@ -3,6 +3,10 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Search, ExternalLink, Send, Clock } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { InboxThreadSkeleton, SkeletonBlock } from "@/components/Skeletons";
+import { SelectDropdown } from "@/components/SelectDropdown";
+import { useToast } from "@/components/ToastProvider";
+import { getLiveSlaState, useLiveClock } from "@/lib/useLiveSla";
 import {
   buildWhatsAppUrl,
   fillTemplate,
@@ -14,27 +18,42 @@ import {
 import type { ActivityDTO, LeadSummaryDTO } from "@/types/crm";
 
 export default function InboxPage() {
+  const { toast } = useToast();
+  const nowMs = useLiveClock(15000);
+
   const [leads, setLeads] = useState<LeadSummaryDTO[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [activities, setActivities] = useState<ActivityDTO[]>([]);
+  const [loadingLeads, setLoadingLeads] = useState(true);
+  const [loadingThread, setLoadingThread] = useState(false);
   const [channelFilter, setChannelFilter] = useState<LeadSource | "ALL">("ALL");
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
 
-  const loadLeads = useCallback(async () => {
-    const res = await fetch("/api/leads");
-    const data = await res.json();
-    const list: LeadSummaryDTO[] = data.leads ?? [];
-    setLeads(list);
-    setSelectedId((prev) => prev ?? list[0]?.id ?? null);
+  const loadLeads = useCallback(async (silent = false) => {
+    if (!silent) setLoadingLeads(true);
+    try {
+      const res = await fetch("/api/leads");
+      const data = await res.json();
+      const list: LeadSummaryDTO[] = data.leads ?? [];
+      setLeads(list);
+      setSelectedId((prev) => prev ?? list[0]?.id ?? null);
+    } finally {
+      if (!silent) setLoadingLeads(false);
+    }
   }, []);
 
-  const loadThread = useCallback(async (id: number) => {
-    const res = await fetch(`/api/leads/${id}`);
-    if (!res.ok) return;
-    const data = await res.json();
-    setActivities(data.activities ?? []);
+  const loadThread = useCallback(async (id: number, silent = false) => {
+    if (!silent) setLoadingThread(true);
+    try {
+      const res = await fetch(`/api/leads/${id}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setActivities(data.activities ?? []);
+    } finally {
+      if (!silent) setLoadingThread(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -64,35 +83,82 @@ export default function InboxPage() {
 
   async function handleSend(openWa: boolean) {
     if (!activeLead || !draft.trim()) return;
+    const messageBody = draft.trim();
+    const actType = activeLead.source === "IG_DM" ? "IG_DM" : "WHATSAPP";
+
+    if (openWa) {
+      window.open(
+        buildWhatsAppUrl(activeLead.whatsapp || activeLead.phone, messageBody),
+        "_blank",
+        "noopener,noreferrer"
+      );
+    }
+
+    const prevActivities = activities;
+    const optimistic: ActivityDTO = {
+      id: -Date.now(),
+      leadId: activeLead.id,
+      advisorId: null,
+      advisorName: "You",
+      type: actType,
+      direction: "OUTBOUND",
+      body: messageBody,
+      createdAt: new Date().toISOString(),
+    };
+
+    // Optimistic append
+    setActivities((cur) => [optimistic, ...cur]);
+    setDraft("");
     setSending(true);
+
     try {
-      if (openWa) {
-        window.open(
-          buildWhatsAppUrl(activeLead.whatsapp || activeLead.phone, draft),
-          "_blank",
-          "noopener,noreferrer"
-        );
-      }
-      await fetch(`/api/leads/${activeLead.id}/activities`, {
+      const res = await fetch(`/api/leads/${activeLead.id}/activities`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          type: activeLead.source === "IG_DM" ? "IG_DM" : "WHATSAPP",
+          type: actType,
           direction: "OUTBOUND",
-          body: draft,
+          body: messageBody,
         }),
       });
-      setDraft("");
-      await Promise.all([loadThread(activeLead.id), loadLeads()]);
+      if (!res.ok) {
+        setActivities(prevActivities);
+        setDraft(messageBody);
+        toast({ message: "Failed to log reply — restored draft", tone: "danger" });
+        return;
+      }
+      toast({
+        message: openWa ? "Opened WhatsApp & logged reply" : "Reply logged",
+        tone: "success",
+      });
+      await Promise.all([loadThread(activeLead.id, true), loadLeads(true)]);
+    } catch {
+      setActivities(prevActivities);
+      setDraft(messageBody);
+      toast({ message: "Network error logging reply", tone: "danger" });
     } finally {
       setSending(false);
     }
   }
 
-  const untouchedCount = leads.filter((l) => !l.firstContactedAt).length;
+  const untouchedCount = leads.filter(
+    (l) => !l.firstContactedAt && l.stage !== "Lost"
+  ).length;
+
+  const activeSla = activeLead
+    ? getLiveSlaState(
+        activeLead.createdAt,
+        activeLead.firstContactedAt,
+        nowMs,
+        activeLead.stage
+      )
+    : null;
 
   return (
-    <AppShell untouchedCount={untouchedCount}>
+    <AppShell
+      untouchedCount={untouchedCount}
+      onSelectLead={(id) => setSelectedId(id)}
+    >
       <div className="flex h-[calc(100dvh-57px)] flex-col lg:h-dvh lg:flex-row">
         {/* Left 65%: Active Thread + Template Strip */}
         <div className="flex min-w-0 flex-1 flex-col border-b border-[var(--border-hairline)] lg:border-b-0 lg:border-r">
@@ -100,9 +166,25 @@ export default function InboxPage() {
             <>
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-6 py-4">
                 <div>
-                  <h1 className="text-[18px] font-semibold text-[var(--text-primary)]">
-                    {activeLead.fullName}
-                  </h1>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h1 className="text-[18px] font-semibold text-[var(--text-primary)]">
+                      {activeLead.fullName}
+                    </h1>
+                    {activeSla?.active && (
+                      <span
+                        className={`tabular-nums inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          activeSla.breached
+                            ? "bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
+                            : activeSla.warning
+                            ? "bg-[var(--status-warn-bg)] text-[var(--status-warn)]"
+                            : "bg-[var(--bg-band)] text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        <Clock className="h-3 w-3" strokeWidth={1.75} />
+                        {activeSla.label}
+                      </span>
+                    )}
+                  </div>
                   <div className="mt-0.5 text-[13px] text-[var(--text-secondary)]">
                     {SERVICES[activeLead.service].label} · {activeLead.corridor} ·{" "}
                     {SOURCE_LABELS[activeLead.source]} ·{" "}
@@ -126,58 +208,66 @@ export default function InboxPage() {
 
               {/* Conversation Thread */}
               <div className="flex-1 space-y-3 overflow-y-auto bg-[var(--bg-subtle)] px-6 py-5">
-                {[...activities].reverse().map((act) => {
-                  const isOutbound = act.direction === "OUTBOUND";
-                  const isInternal = act.direction === "INTERNAL";
-                  return (
-                    <div
-                      key={act.id}
-                      className={`flex ${
-                        isOutbound
-                          ? "justify-end"
-                          : isInternal
-                          ? "justify-center"
-                          : "justify-start"
-                      }`}
-                    >
+                {loadingThread ? (
+                  <div className="space-y-3">
+                    <SkeletonBlock className="h-16 w-2/3 rounded-xl" />
+                    <SkeletonBlock className="ml-auto h-16 w-1/2 rounded-xl" />
+                    <SkeletonBlock className="h-14 w-3/5 rounded-xl" />
+                  </div>
+                ) : (
+                  [...activities].reverse().map((act) => {
+                    const isOutbound = act.direction === "OUTBOUND";
+                    const isInternal = act.direction === "INTERNAL";
+                    return (
                       <div
-                        className={`max-w-[78%] rounded-xl px-4 py-3 text-[14px] ${
+                        key={act.id}
+                        className={`animate-card-in flex ${
                           isOutbound
-                            ? "bg-[var(--bg-obsidian)] text-white"
+                            ? "justify-end"
                             : isInternal
-                            ? "border border-[var(--border-hairline)] bg-[var(--bg-band)] text-[var(--text-secondary)] text-[13px]"
-                            : "border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+                            ? "justify-center"
+                            : "justify-start"
                         }`}
                       >
                         <div
-                          className={`mb-1 flex items-center gap-2 text-[12px] tabular-nums ${
-                            isOutbound ? "text-white/70" : "text-[var(--text-muted)]"
+                          className={`max-w-[78%] rounded-xl px-4 py-3 text-[14px] ${
+                            isOutbound
+                              ? "bg-[var(--bg-obsidian)] text-white"
+                              : isInternal
+                              ? "border border-[var(--border-hairline)] bg-[var(--bg-band)] text-[var(--text-secondary)] text-[13px]"
+                              : "border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)]"
                           }`}
                         >
-                          <span>
-                            {isOutbound
-                              ? act.advisorName || "Advisor"
-                              : isInternal
-                              ? act.type.replace("_", " ")
-                              : activeLead.fullName}
-                          </span>
-                          <span>·</span>
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="h-3 w-3" strokeWidth={1.5} />
-                            {new Date(act.createdAt).toLocaleTimeString([], {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
-                          </span>
+                          <div
+                            className={`mb-1 flex items-center gap-2 text-[12px] tabular-nums ${
+                              isOutbound ? "text-white/70" : "text-[var(--text-muted)]"
+                            }`}
+                          >
+                            <span>
+                              {isOutbound
+                                ? act.advisorName || "Advisor"
+                                : isInternal
+                                ? act.type.replace("_", " ")
+                                : activeLead.fullName}
+                            </span>
+                            <span>·</span>
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="h-3 w-3" strokeWidth={1.5} />
+                              {new Date(act.createdAt).toLocaleTimeString([], {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </span>
+                          </div>
+                          <p>{act.body}</p>
                         </div>
-                        <p>{act.body}</p>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })
+                )}
               </div>
 
-              {/* Quick Reply Templates Strip (Reference 2 workflow in Reference 1 craft) */}
+              {/* Quick Reply Templates Strip */}
               <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-6 py-2.5">
                 <div className="mb-1.5 text-[12px] font-medium text-[var(--text-muted)]">
                   Quick reply templates
@@ -242,6 +332,8 @@ export default function InboxPage() {
                 </div>
               </div>
             </>
+          ) : loadingLeads ? (
+            <InboxThreadSkeleton />
           ) : (
             <div className="flex flex-1 items-center justify-center p-8 text-[14px] text-[var(--text-muted)]">
               Select a conversation from the list.
@@ -254,20 +346,21 @@ export default function InboxPage() {
           <div className="space-y-3 border-b border-[var(--border-hairline)] p-4">
             <div className="flex items-center justify-between">
               <h2 className="text-[16px] font-semibold">All messages</h2>
-              <select
+              <SelectDropdown
                 value={channelFilter}
-                onChange={(e) =>
-                  setChannelFilter(e.target.value as LeadSource | "ALL")
-                }
-                aria-label="Filter by channel"
-                className="rounded-lg border border-[var(--border-hairline)] px-2 py-1 text-[13px] text-[var(--text-secondary)]"
-              >
-                <option value="ALL">All channels</option>
-                <option value="WHATSAPP">WhatsApp</option>
-                <option value="IG_DM">Instagram DM</option>
-                <option value="META_AD">Meta Ad</option>
-                <option value="WALK_IN">Walk-in</option>
-              </select>
+                onChange={(val) => setChannelFilter(val as LeadSource | "ALL")}
+                ariaLabel="Filter by channel"
+                size="xs"
+                tone="subtle"
+                align="right"
+                options={[
+                  { value: "ALL", label: "All channels" },
+                  { value: "WHATSAPP", label: "WhatsApp" },
+                  { value: "IG_DM", label: "Instagram DM" },
+                  { value: "META_AD", label: "Meta Ad" },
+                  { value: "WALK_IN", label: "Walk-in" },
+                ]}
+              />
             </div>
 
             <div className="relative">
@@ -287,39 +380,64 @@ export default function InboxPage() {
           </div>
 
           <div className="flex-1 divide-y divide-[var(--border-hairline)] overflow-y-auto">
-            {filteredLeads.map((l) => {
-              const active = l.id === selectedId;
-              return (
-                <button
-                  key={l.id}
-                  type="button"
-                  onClick={() => setSelectedId(l.id)}
-                  className={`flex w-full items-start justify-between gap-3 px-4 py-3.5 text-left transition-[background-color] duration-150 ${
-                    active ? "bg-[var(--bg-band)]" : "hover:bg-[var(--bg-subtle)]"
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-[14px] font-medium text-[var(--text-primary)]">
-                        {l.fullName}
-                      </span>
-                      {!l.firstContactedAt && (
-                        <span
-                          className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]"
-                          title="Untouched lead"
-                        />
-                      )}
-                    </div>
-                    <div className="mt-0.5 truncate text-[13px] text-[var(--text-secondary)]">
-                      {l.latestMessage || l.notes}
-                    </div>
-                    <div className="mt-1 text-[12px] text-[var(--text-muted)]">
-                      {SERVICES[l.service].shortLabel} · {l.corridor}
-                    </div>
+            {loadingLeads ? (
+              <div className="space-y-3 p-4">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="space-y-1.5 py-2">
+                    <SkeletonBlock className="h-4 w-36" />
+                    <SkeletonBlock className="h-3.5 w-full" />
+                    <SkeletonBlock className="h-3 w-28" />
                   </div>
-                </button>
-              );
-            })}
+                ))}
+              </div>
+            ) : (
+              filteredLeads.map((l) => {
+                const active = l.id === selectedId;
+                const liveSla = getLiveSlaState(
+                  l.createdAt,
+                  l.firstContactedAt,
+                  nowMs,
+                  l.stage
+                );
+                return (
+                  <button
+                    key={l.id}
+                    type="button"
+                    onClick={() => setSelectedId(l.id)}
+                    className={`animate-fade-only flex w-full items-start justify-between gap-3 px-4 py-3.5 text-left transition-[background-color] duration-200 ease-out ${
+                      active ? "bg-[var(--bg-band)]" : "hover:bg-[var(--bg-subtle)]"
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[14px] font-medium text-[var(--text-primary)]">
+                          {l.fullName}
+                        </span>
+                        {liveSla.active && (
+                          <span
+                            className={`tabular-nums shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                              liveSla.breached
+                                ? "bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
+                                : liveSla.warning
+                                ? "bg-[var(--status-warn-bg)] text-[var(--status-warn)]"
+                                : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                            }`}
+                          >
+                            {liveSla.label}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 truncate text-[13px] text-[var(--text-secondary)]">
+                        {l.latestMessage || l.notes}
+                      </div>
+                      <div className="mt-1 text-[12px] text-[var(--text-muted)]">
+                        {SERVICES[l.service].shortLabel} · {l.corridor}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })
+            )}
           </div>
         </aside>
       </div>

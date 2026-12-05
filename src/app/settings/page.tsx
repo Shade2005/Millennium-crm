@@ -13,6 +13,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { SelectDropdown } from "@/components/SelectDropdown";
 import { LANGUAGES, SERVICE_LIST, SERVICES, type ServiceKey } from "@/lib/domain";
 import { useDialogLightDismiss } from "@/lib/validation";
 import type { AdvisorDTO } from "@/types/crm";
@@ -396,55 +397,51 @@ export default function SettingsPage() {
               <label className="mb-1 block text-[12px] text-[var(--text-muted)]">
                 Service
               </label>
-              <select
+              <SelectDropdown
                 value={ruleService}
-                onChange={(e) => setRuleService(e.target.value)}
-                className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-[13px]"
-              >
-                <option value="ANY">Any service</option>
-                {SERVICE_LIST.map((s) => (
-                  <option key={s.key} value={s.key}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
+                onChange={setRuleService}
+                ariaLabel="Routing rule service"
+                size="md"
+                options={[
+                  { value: "ANY", label: "Any service" },
+                  ...SERVICE_LIST.map((s) => ({ value: s.key, label: s.label })),
+                ]}
+              />
             </div>
 
             <div>
               <label className="mb-1 block text-[12px] text-[var(--text-muted)]">
                 Language
               </label>
-              <select
+              <SelectDropdown
                 value={ruleLang}
-                onChange={(e) => setRuleLang(e.target.value)}
-                className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-[13px]"
-              >
-                <option value="ANY">Any language</option>
-                {LANGUAGES.map((l) => (
-                  <option key={l} value={l}>
-                    {l}
-                  </option>
-                ))}
-              </select>
+                onChange={setRuleLang}
+                ariaLabel="Routing rule language"
+                size="md"
+                options={[
+                  { value: "ANY", label: "Any language" },
+                  ...LANGUAGES.map((l) => ({ value: l, label: l })),
+                ]}
+              />
             </div>
 
             <div>
               <label className="mb-1 block text-[12px] text-[var(--text-muted)]">
                 Assign to advisor
               </label>
-              <select
-                value={ruleAdvisorId}
-                onChange={(e) => setRuleAdvisorId(Number(e.target.value))}
-                className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-[13px]"
-              >
-                {advisors
+              <SelectDropdown
+                value={String(ruleAdvisorId)}
+                onChange={(val) => setRuleAdvisorId(Number(val))}
+                ariaLabel="Routing rule advisor"
+                size="md"
+                options={advisors
                   .filter((a) => a.active !== false)
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-              </select>
+                  .map((a) => ({
+                    value: String(a.id),
+                    label: a.name,
+                    dotColor: a.avatarColor,
+                  }))}
+              />
             </div>
 
             <button
@@ -526,34 +523,37 @@ export default function SettingsPage() {
                   <label className="mb-1 block text-[12px] text-[var(--text-muted)]">
                     Channel
                   </label>
-                  <select
+                  <SelectDropdown
                     value={simChannel}
-                    onChange={(e) =>
-                      setSimChannel(e.target.value as "meta" | "whatsapp" | "instagram")
+                    onChange={(val) =>
+                      setSimChannel(val as "meta" | "whatsapp" | "instagram")
                     }
-                    className="w-full rounded-lg border border-[var(--border-strong)] px-2.5 py-1.5 text-[13px]"
-                  >
-                    <option value="whatsapp">WhatsApp</option>
-                    <option value="meta">Meta Lead Ad</option>
-                    <option value="instagram">Instagram DM</option>
-                  </select>
+                    ariaLabel="Test webhook channel"
+                    size="md"
+                    fullWidth
+                    options={[
+                      { value: "whatsapp", label: "WhatsApp" },
+                      { value: "meta", label: "Meta Lead Ad" },
+                      { value: "instagram", label: "Instagram DM" },
+                    ]}
+                  />
                 </div>
 
                 <div>
                   <label className="mb-1 block text-[12px] text-[var(--text-muted)]">
                     Service
                   </label>
-                  <select
+                  <SelectDropdown
                     value={simService}
-                    onChange={(e) => setSimService(e.target.value as ServiceKey)}
-                    className="w-full rounded-lg border border-[var(--border-strong)] px-2.5 py-1.5 text-[13px]"
-                  >
-                    {SERVICE_LIST.map((s) => (
-                      <option key={s.key} value={s.key}>
-                        {s.label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setSimService(val as ServiceKey)}
+                    ariaLabel="Test webhook service"
+                    size="md"
+                    fullWidth
+                    options={SERVICE_LIST.map((s) => ({
+                      value: s.key,
+                      label: s.label,
+                    }))}
+                  />
                 </div>
               </div>
 
@@ -589,17 +589,14 @@ export default function SettingsPage() {
                   <label className="mb-1 block text-[12px] text-[var(--text-muted)]">
                     Language
                   </label>
-                  <select
+                  <SelectDropdown
                     value={simLang}
-                    onChange={(e) => setSimLang(e.target.value)}
-                    className="w-full rounded-lg border border-[var(--border-strong)] px-2.5 py-1.5 text-[13px]"
-                  >
-                    {LANGUAGES.map((l) => (
-                      <option key={l} value={l}>
-                        {l}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setSimLang}
+                    ariaLabel="Test webhook language"
+                    size="md"
+                    fullWidth
+                    options={LANGUAGES.map((l) => ({ value: l, label: l }))}
+                  />
                 </div>
                 <div>
                   <label className="mb-1 block text-[12px] text-[var(--text-muted)]">
@@ -644,7 +641,7 @@ export default function SettingsPage() {
         ref={memberDialogRef}
         {...({ closedby: "any" } as Record<string, string>)}
         aria-labelledby="member-dialog-title"
-        className="m-auto w-[min(520px,94vw)] rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0 text-[var(--text-primary)] shadow-2xl"
+        className="modal-dialog m-auto w-[min(520px,94vw)] rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0 text-[var(--text-primary)] shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-6 py-4">
           <h2 id="member-dialog-title" className="text-[18px] font-semibold">
@@ -695,14 +692,17 @@ export default function SettingsPage() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-[13px] font-medium">Role</label>
-              <select
+              <SelectDropdown
                 value={mRole}
-                onChange={(e) => setMRole(e.target.value as "admin" | "advisor")}
-                className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-[14px]"
-              >
-                <option value="advisor">Sales Advisor</option>
-                <option value="admin">Admin</option>
-              </select>
+                onChange={(val) => setMRole(val as "admin" | "advisor")}
+                ariaLabel="Team member role"
+                size="lg"
+                fullWidth
+                options={[
+                  { value: "advisor", label: "Sales Advisor" },
+                  { value: "admin", label: "Admin" },
+                ]}
+              />
             </div>
             <div>
               <label className="mb-1 block text-[13px] font-medium">Title</label>

@@ -6,11 +6,16 @@ import { activities, advisors, leadDocuments, leads } from "@/db/schema";
 import { requireAdmin, requireAuth } from "@/lib/auth";
 
 const patchLeadSchema = z.object({
+  fullName: z.string().min(2).optional(),
+  phone: z.string().min(5).optional(),
+  whatsapp: z.string().min(5).optional(),
+  email: z.string().optional(),
   stage: z.string().min(1).optional(),
   assignedAdvisorId: z.number().int().positive().nullable().optional(),
   dealValueAed: z.number().int().min(0).optional(),
   retainerPaidAed: z.number().int().min(0).optional(),
   nextFollowupAt: z.string().nullable().optional(),
+  firstContactedAt: z.string().nullable().optional(),
   notes: z.string().optional(),
   corridor: z.string().optional(),
   language: z.string().optional(),
@@ -115,6 +120,15 @@ export async function PATCH(
   const data = parsed.data;
   const updates: Record<string, unknown> = { updatedAt: new Date() };
 
+  if (data.fullName !== undefined) updates.fullName = data.fullName.trim();
+  if (data.phone !== undefined) {
+    updates.phone = data.phone.trim();
+    if (data.whatsapp === undefined) {
+      updates.whatsapp = data.phone.trim();
+    }
+  }
+  if (data.whatsapp !== undefined) updates.whatsapp = data.whatsapp.trim();
+  if (data.email !== undefined) updates.email = data.email.trim();
   if (data.stage !== undefined) updates.stage = data.stage;
   // Only admins can reassign leads to another advisor
   if (isAdmin && data.assignedAdvisorId !== undefined) {
@@ -128,9 +142,17 @@ export async function PATCH(
   if (data.nextFollowupAt !== undefined) {
     updates.nextFollowupAt = data.nextFollowupAt ? new Date(data.nextFollowupAt) : null;
   }
+  if (data.firstContactedAt !== undefined) {
+    updates.firstContactedAt = data.firstContactedAt
+      ? new Date(data.firstContactedAt)
+      : null;
+  }
 
   const movingOutOfNew =
-    data.stage !== undefined && data.stage !== "New Lead" && !existing.firstContactedAt;
+    data.stage !== undefined &&
+    data.stage !== "New Lead" &&
+    !existing.firstContactedAt &&
+    data.firstContactedAt === undefined;
   if (data.markContacted || movingOutOfNew) {
     if (!existing.firstContactedAt) {
       updates.firstContactedAt = new Date();

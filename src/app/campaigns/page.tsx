@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Upload, CheckCircle2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { KpiStripSkeleton, TableRowsSkeleton } from "@/components/Skeletons";
 import { formatAed, SERVICE_LIST, SERVICES, type ServiceKey } from "@/lib/domain";
 import type { CampaignDTO } from "@/types/crm";
 
@@ -26,15 +27,21 @@ interface CampaignSummary {
 export default function CampaignsPage() {
   const [campaigns, setCampaigns] = useState<CampaignDTO[]>([]);
   const [summary, setSummary] = useState<CampaignSummary | null>(null);
+  const [loading, setLoading] = useState(true);
   const [serviceFilter, setServiceFilter] = useState<ServiceKey | "ALL">("ALL");
   const [importing, setImporting] = useState(false);
   const [importNotice, setImportNotice] = useState("");
 
-  const loadCampaigns = useCallback(async () => {
-    const res = await fetch("/api/campaigns");
-    const data = await res.json();
-    setCampaigns(data.campaigns ?? []);
-    setSummary(data.summary ?? null);
+  const loadCampaigns = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const res = await fetch("/api/campaigns");
+      const data = await res.json();
+      setCampaigns(data.campaigns ?? []);
+      setSummary(data.summary ?? null);
+    } finally {
+      if (!silent) setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -95,7 +102,10 @@ export default function CampaignsPage() {
         </div>
 
         {/* KPI Summary Strip */}
-        <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-5">
+        {loading ? (
+          <KpiStripSkeleton count={5} />
+        ) : (
+        <div className="animate-fade-in mb-6 grid grid-cols-2 gap-4 sm:grid-cols-5">
           <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-band)] p-4">
             <div className="text-[13px] text-[var(--text-secondary)]">Ad spend</div>
             <div className="tabular-nums mt-1 text-[22px] font-semibold">
@@ -127,6 +137,7 @@ export default function CampaignsPage() {
             </div>
           </div>
         </div>
+        )}
 
         {/* CSV Importer */}
         <section className="mb-6 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5">
@@ -223,7 +234,10 @@ export default function CampaignsPage() {
                   <th className="py-2.5 pl-3 text-right font-medium">Revenue</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--border-hairline)] text-[13px]">
+              {loading ? (
+                <TableRowsSkeleton rows={5} cols={9} />
+              ) : (
+              <tbody className="animate-fade-only divide-y divide-[var(--border-hairline)] text-[13px]">
                 {filtered.map((c) => (
                   <tr key={c.id}>
                     <th className="py-3 pr-4">
@@ -264,6 +278,7 @@ export default function CampaignsPage() {
                   </tr>
                 ))}
               </tbody>
+              )}
             </table>
           </div>
         </section>

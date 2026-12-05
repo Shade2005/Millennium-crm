@@ -1,12 +1,19 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Plus, Clock, AlertCircle, Calendar } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { RevenueSpendChart } from "@/components/TelemetryCharts";
 import { AddLeadModal } from "@/components/AddLeadModal";
 import { LeadDetailDrawer } from "@/components/LeadDetailDrawer";
+import {
+  KpiStripSkeleton,
+  LeaderboardSkeleton,
+  PriorityQueueSkeleton,
+  RevenueChartSkeleton,
+  TableRowsSkeleton,
+} from "@/components/Skeletons";
 import { formatAed, SERVICE_LIST, SERVICES, type ServiceKey } from "@/lib/domain";
 import type { AdvisorDTO, LeadSummaryDTO } from "@/types/crm";
 
@@ -56,33 +63,61 @@ export default function OverviewPage() {
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [leads, setLeads] = useState<LeadSummaryDTO[]>([]);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>([]);
+  const [loading, setLoading] = useState(true);
   const [tableService, setTableService] = useState<ServiceKey | "ALL">("ALL");
   const [selectedLeadId, setSelectedLeadId] = useState<number | null>(null);
+  const [hiddenLeadIds, setHiddenLeadIds] = useState<Set<number>>(new Set());
   const [addOpen, setAddOpen] = useState(false);
   const [currentUser, setCurrentUser] = useState<AdvisorDTO | null>(null);
   const isAdmin = currentUser?.role === "admin";
 
-  const loadAll = useCallback(async () => {
-    const [dRes, lRes, aRes] = await Promise.all([
-      fetch("/api/dashboard"),
-      fetch("/api/leads"),
-      fetch("/api/advisors"),
-    ]);
-    const [dJson, lJson, aJson] = await Promise.all([
-      dRes.json(),
-      lRes.json(),
-      aRes.json(),
-    ]);
-    setDashboard(dJson);
-    setLeads(lJson.leads ?? []);
-    setAdvisors(aJson.advisors ?? []);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const p = new URLSearchParams(window.location.search).get("lead");
+    if (p && Number(p)) setSelectedLeadId(Number(p));
+  }, []);
+
+  const selectLead = useCallback((id: number | null) => {
+    setSelectedLeadId(id);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (id !== null) url.searchParams.set("lead", String(id));
+      else url.searchParams.delete("lead");
+      window.history.replaceState({}, "", url.toString());
+    }
+  }, []);
+
+  const loadAll = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const [dRes, lRes, aRes] = await Promise.all([
+        fetch("/api/dashboard"),
+        fetch("/api/leads"),
+        fetch("/api/advisors"),
+      ]);
+      const [dJson, lJson, aJson] = await Promise.all([
+        dRes.json(),
+        lRes.json(),
+        aRes.json(),
+      ]);
+      setDashboard(dJson);
+      setLeads(lJson.leads ?? []);
+      setAdvisors(aJson.advisors ?? []);
+    } finally {
+      if (!silent) setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
     loadAll();
   }, [loadAll]);
 
-  const serviceCounts = leads.reduce<Partial<Record<ServiceKey, number>>>(
+  const visibleLeads = useMemo(
+    () => leads.filter((l) => !hiddenLeadIds.has(l.id)),
+    [leads, hiddenLeadIds]
+  );
+
+  const serviceCounts = visibleLeads.reduce<Partial<Record<ServiceKey, number>>>(
     (acc, l) => {
       acc[l.service] = (acc[l.service] || 0) + 1;
       return acc;
@@ -90,15 +125,26 @@ export default function OverviewPage() {
     {}
   );
 
-  const untouchedCount = leads.filter((l) => !l.firstContactedAt).length;
+  const untouchedCount = visibleLeads.filter(
+    (l) => !l.firstContactedAt && l.stage !== "Lost"
+  ).length;
   const overdueCount =
     dashboard?.priorityQueue.filter(
       (p) => p.priorityType === "SLA" || p.priorityType === "OVERDUE"
     ).length ?? 0;
 
-  const filteredTableLeads = leads
-    .filter((l) => tableService === "ALL" || l.service === tableService)
-    .slice(0, 8);
+  const filteredTableLeads = useMemo(
+    () =>
+      visibleLeads
+        .filter((l) => tableService === "ALL" || l.service === tableService)
+        .slice(0, 8),
+    [visibleLeads, tableService]
+  );
+
+  const drawerLeadIds = useMemo(
+    () => filteredTableLeads.map((l) => l.id),
+    [filteredTableLeads]
+  );
 
   return (
     <AppShell
@@ -106,9 +152,11 @@ export default function OverviewPage() {
       untouchedCount={untouchedCount}
       overdueCount={overdueCount}
       onUserLoaded={setCurrentUser}
+      onSelectLead={(id) => selectLead(id)}
+      onAddLead={() => setAddOpen(true)}
     >
       <div className="mx-auto max-w-[1440px] px-6 py-6">
-        {/* Page Header (zero greeting headline per unslop) */}
+        {/* Page Header */}
         <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
@@ -128,42 +176,46 @@ export default function OverviewPage() {
           </button>
         </div>
 
-        {/* 3 Clean KPI Blocks (numbers + honest comparisons only) */}
-        <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-band)] p-5">
-            <div className="text-[13px] text-[var(--text-secondary)]">Active leads</div>
-            <div className="tabular-nums mt-1 text-[30px] font-semibold tracking-[-0.02em]">
-              {dashboard?.kpis.activeLeadsCount ?? 0}
+        {/* 3 Clean KPI Blocks or Skeleton */}
+        {loading ? (
+          <KpiStripSkeleton count={3} />
+        ) : (
+          <div className="animate-fade-in mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-band)] p-5">
+              <div className="text-[13px] text-[var(--text-secondary)]">Active leads</div>
+              <div className="tabular-nums mt-1 text-[30px] font-semibold tracking-[-0.02em]">
+                {dashboard?.kpis.activeLeadsCount ?? 0}
+              </div>
+              <div className="mt-1 text-[13px] text-[var(--text-muted)] tabular-nums">
+                {dashboard?.kpis.paidLeadsCount ?? 0} retainers settled across 4 services
+              </div>
             </div>
-            <div className="mt-1 text-[13px] text-[var(--text-muted)] tabular-nums">
-              {dashboard?.kpis.paidLeadsCount ?? 0} retainers settled across 4 services
-            </div>
-          </div>
 
-          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-band)] p-5">
-            <div className="text-[13px] text-[var(--text-secondary)]">
-              Retainers collected
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-band)] p-5">
+              <div className="text-[13px] text-[var(--text-secondary)]">
+                Retainers collected
+              </div>
+              <div className="tabular-nums mt-1 text-[30px] font-semibold tracking-[-0.02em]">
+                {formatAed(dashboard?.kpis.retainersCollectedAed ?? 0)}
+              </div>
+              <div className="mt-1 text-[13px] text-[var(--text-muted)] tabular-nums">
+                {formatAed(dashboard?.kpis.totalPipelineValueAed ?? 0)} open pipeline value
+              </div>
             </div>
-            <div className="tabular-nums mt-1 text-[30px] font-semibold tracking-[-0.02em]">
-              {formatAed(dashboard?.kpis.retainersCollectedAed ?? 0)}
-            </div>
-            <div className="mt-1 text-[13px] text-[var(--text-muted)] tabular-nums">
-              {formatAed(dashboard?.kpis.totalPipelineValueAed ?? 0)} open pipeline value
-            </div>
-          </div>
 
-          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-band)] p-5">
-            <div className="text-[13px] text-[var(--text-secondary)]">
-              15-minute SLA met
-            </div>
-            <div className="tabular-nums mt-1 text-[30px] font-semibold tracking-[-0.02em]">
-              {dashboard?.kpis.slaCompliancePct ?? 100}%
-            </div>
-            <div className="mt-1 text-[13px] text-[var(--text-muted)] tabular-nums">
-              {dashboard?.kpis.untouchedBreached ?? 0} untouched leads over 15m
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-band)] p-5">
+              <div className="text-[13px] text-[var(--text-secondary)]">
+                15-minute SLA met
+              </div>
+              <div className="tabular-nums mt-1 text-[30px] font-semibold tracking-[-0.02em]">
+                {dashboard?.kpis.slaCompliancePct ?? 100}%
+              </div>
+              <div className="mt-1 text-[13px] text-[var(--text-muted)] tabular-nums">
+                {dashboard?.kpis.untouchedBreached ?? 0} untouched leads over 15m
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* 2-Column Main Grid */}
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
@@ -186,7 +238,13 @@ export default function OverviewPage() {
                   </Link>
                 )}
               </div>
-              <RevenueSpendChart data={dashboard?.serviceBreakdown ?? []} />
+              {loading ? (
+                <RevenueChartSkeleton />
+              ) : (
+                <div className="animate-fade-only">
+                  <RevenueSpendChart data={dashboard?.serviceBreakdown ?? []} />
+                </div>
+              )}
             </section>
 
             {/* Active Cases Responsive Table */}
@@ -241,44 +299,57 @@ export default function OverviewPage() {
                       <th className="py-2.5 pl-3 text-right font-medium">Value</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[var(--border-hairline)] text-[13px]">
-                    {filteredTableLeads.map((l) => (
-                      <tr
-                        key={l.id}
-                        onClick={() => setSelectedLeadId(l.id)}
-                        className="cursor-pointer transition-[background-color] duration-150"
-                      >
-                        <th className="py-3 pr-4">
-                          <div className="font-medium text-[var(--text-primary)]">
-                            {l.fullName}
-                          </div>
-                          <div className="text-[12px] font-normal text-[var(--text-muted)]">
-                            {l.campaignName}
-                          </div>
-                        </th>
-                        <td data-label="Service" className="py-3 px-3 text-[var(--text-secondary)]">
-                          {SERVICES[l.service].shortLabel}
-                        </td>
-                        <td data-label="Corridor" className="py-3 px-3 text-[var(--text-secondary)]">
-                          {l.corridor}
-                        </td>
-                        <td data-label="Stage" className="py-3 px-3">
-                          <span className="font-medium text-[var(--text-primary)]">
-                            {l.stage}
-                          </span>
-                        </td>
-                        <td data-label="Advisor" className="py-3 px-3 text-[var(--text-secondary)]">
-                          {l.advisor?.name || "Unassigned"}
-                        </td>
-                        <td
-                          data-label="Value"
-                          className="tabular-nums py-3 pl-3 text-right font-medium text-[var(--text-primary)]"
+                  {loading ? (
+                    <TableRowsSkeleton rows={6} cols={6} />
+                  ) : (
+                    <tbody className="animate-fade-only divide-y divide-[var(--border-hairline)] text-[13px]">
+                      {filteredTableLeads.map((l) => (
+                        <tr
+                          key={l.id}
+                          onClick={() => selectLead(l.id)}
+                          className="cursor-pointer transition-[background-color] duration-150"
                         >
-                          {formatAed(l.retainerPaidAed || l.dealValueAed)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
+                          <th className="py-3 pr-4">
+                            <div className="font-medium text-[var(--text-primary)]">
+                              {l.fullName}
+                            </div>
+                            <div className="text-[12px] font-normal text-[var(--text-muted)]">
+                              {l.campaignName}
+                            </div>
+                          </th>
+                          <td
+                            data-label="Service"
+                            className="py-3 px-3 text-[var(--text-secondary)]"
+                          >
+                            {SERVICES[l.service].shortLabel}
+                          </td>
+                          <td
+                            data-label="Corridor"
+                            className="py-3 px-3 text-[var(--text-secondary)]"
+                          >
+                            {l.corridor}
+                          </td>
+                          <td data-label="Stage" className="py-3 px-3">
+                            <span className="font-medium text-[var(--text-primary)]">
+                              {l.stage}
+                            </span>
+                          </td>
+                          <td
+                            data-label="Advisor"
+                            className="py-3 px-3 text-[var(--text-secondary)]"
+                          >
+                            {l.advisor?.name || "Unassigned"}
+                          </td>
+                          <td
+                            data-label="Value"
+                            className="tabular-nums py-3 pl-3 text-right font-medium text-[var(--text-primary)]"
+                          >
+                            {formatAed(l.retainerPaidAed || l.dealValueAed)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  )}
                 </table>
               </div>
             </section>
@@ -297,22 +368,34 @@ export default function OverviewPage() {
                 </Link>
               </div>
 
-              <div className="space-y-2.5">
+              {loading ? (
+                <PriorityQueueSkeleton rows={4} />
+              ) : (
+              <div className="animate-fade-only space-y-2.5">
                 {(dashboard?.priorityQueue ?? []).map((item) => (
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setSelectedLeadId(item.id)}
+                    onClick={() => selectLead(item.id)}
                     className="flex w-full items-start justify-between gap-3 rounded-xl border border-[var(--border-hairline)] p-3 text-left transition-[background-color,border-color] duration-150 hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         {item.priorityType === "SLA" ? (
-                          <Clock className="h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.5} />
+                          <Clock
+                            className="h-4 w-4 shrink-0 text-[var(--accent)]"
+                            strokeWidth={1.5}
+                          />
                         ) : item.priorityType === "EXPIRY" ? (
-                          <AlertCircle className="h-4 w-4 shrink-0 text-[var(--status-danger)]" strokeWidth={1.5} />
+                          <AlertCircle
+                            className="h-4 w-4 shrink-0 text-[var(--status-danger)]"
+                            strokeWidth={1.5}
+                          />
                         ) : (
-                          <Calendar className="h-4 w-4 shrink-0 text-[var(--text-muted)]" strokeWidth={1.5} />
+                          <Calendar
+                            className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+                            strokeWidth={1.5}
+                          />
                         )}
                         <span className="truncate text-[14px] font-medium text-[var(--text-primary)]">
                           {item.fullName}
@@ -328,12 +411,16 @@ export default function OverviewPage() {
                   </button>
                 ))}
               </div>
+              )}
             </section>
 
             {isAdmin && (
               <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5">
                 <h2 className="mb-4 text-[16px] font-semibold">Advisor performance</h2>
-                <div className="space-y-3">
+                {loading ? (
+                  <LeaderboardSkeleton rows={4} />
+                ) : (
+                <div className="animate-fade-only space-y-3">
                   {(dashboard?.leaderboard ?? []).map((adv) => (
                     <div
                       key={adv.id}
@@ -353,6 +440,7 @@ export default function OverviewPage() {
                     </div>
                   ))}
                 </div>
+                )}
               </section>
             )}
           </div>
@@ -362,14 +450,28 @@ export default function OverviewPage() {
       <AddLeadModal
         open={addOpen}
         onClose={() => setAddOpen(false)}
-        onCreated={loadAll}
+        onCreated={() => loadAll(true)}
+        onOpenExistingLead={(id) => selectLead(id)}
+        existingLeads={visibleLeads}
       />
       <LeadDetailDrawer
         leadId={selectedLeadId}
         advisors={advisors}
         isAdmin={isAdmin}
-        onClose={() => setSelectedLeadId(null)}
-        onUpdated={loadAll}
+        leadIds={drawerLeadIds}
+        onNavigateLead={(id) => selectLead(id)}
+        onOptimisticDelete={(id) =>
+          setHiddenLeadIds((prev) => new Set(prev).add(id))
+        }
+        onCancelDelete={(id) =>
+          setHiddenLeadIds((prev) => {
+            const next = new Set(prev);
+            next.delete(id);
+            return next;
+          })
+        }
+        onClose={() => selectLead(null)}
+        onUpdated={() => loadAll(true)}
       />
     </AppShell>
   );

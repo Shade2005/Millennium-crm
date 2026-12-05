@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -11,13 +11,26 @@ import {
   MessageSquare,
   FileText,
   Calendar,
+  Clock,
+  Bookmark,
+  X,
+  AlertTriangle,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { RadialTickGauge, WeeklyLeadsChart } from "@/components/TelemetryCharts";
 import { AddLeadModal } from "@/components/AddLeadModal";
 import { LeadDetailDrawer } from "@/components/LeadDetailDrawer";
 import {
+  KanbanBoardSkeleton,
+  PipelineTelemetrySkeleton,
+  TableRowsSkeleton,
+} from "@/components/Skeletons";
+import { useToast } from "@/components/ToastProvider";
+import { SelectDropdown } from "@/components/SelectDropdown";
+import { getLiveSlaState, useLiveClock } from "@/lib/useLiveSla";
+import {
   formatAed,
+  isRetainerOrLater,
   mapStageToUnified,
   SERVICE_LIST,
   SERVICES,
@@ -26,11 +39,88 @@ import {
 } from "@/lib/domain";
 import type { AdvisorDTO, LeadSummaryDTO } from "@/types/crm";
 
+type QuickFilterKey = "ALL" | "UNTOUCHED" | "MISSING_DOCS" | "RETAINER_PAID";
+
+interface SavedView {
+  id: string;
+  label: string;
+  service: ServiceKey | "ALL";
+  advisorId: string;
+  quickFilter: QuickFilterKey;
+  search: string;
+  viewMode: "kanban" | "table";
+  builtin?: boolean;
+}
+
+const BUILTIN_VIEWS: SavedView[] = [
+  {
+    id: "builtin-all",
+    label: "All active",
+    service: "ALL",
+    advisorId: "ALL",
+    quickFilter: "ALL",
+    search: "",
+    viewMode: "kanban",
+    builtin: true,
+  },
+  {
+    id: "builtin-untouched",
+    label: "Untouched SLA",
+    service: "ALL",
+    advisorId: "ALL",
+    quickFilter: "UNTOUCHED",
+    search: "",
+    viewMode: "table",
+    builtin: true,
+  },
+  {
+    id: "builtin-missing-docs",
+    label: "Missing docs",
+    service: "ALL",
+    advisorId: "ALL",
+    quickFilter: "MISSING_DOCS",
+    search: "",
+    viewMode: "table",
+    builtin: true,
+  },
+  {
+    id: "builtin-retainer",
+    label: "Retainer paid",
+    service: "ALL",
+    advisorId: "ALL",
+    quickFilter: "RETAINER_PAID",
+    search: "",
+    viewMode: "kanban",
+    builtin: true,
+  },
+];
+
+const SAVED_VIEWS_STORAGE_KEY = "millennium_crm_saved_views_v1";
+
+const FILING_STAGES = new Set([
+  "Applied",
+  "Filed",
+  "Submitted",
+  "Offer & Visa",
+  "Docs Ready",
+]);
+
+interface StageGatePrompt {
+  lead: LeadSummaryDTO;
+  targetStage: string;
+  kind: "RETAINER" | "DOCS";
+  retainerInput: string;
+}
+
 function PipelineContent() {
   const searchParams = useSearchParams();
+  const { toast } = useToast();
+  const nowMs = useLiveClock(15000);
+
   const initialService =
     (searchParams.get("service") as ServiceKey | "ALL" | null) || "ALL";
   const initialAdvisor = searchParams.get("advisorId") || "ALL";
+  const initialLeadParam = searchParams.get("lead");
 
   const [leads, setLeads] = useState<LeadSummaryDTO[]>([]);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>([]);
@@ -39,47 +129,101 @@ function PipelineContent() {
   >([]);
   const [slaCompliancePct, setSlaCompliancePct] = useState(100);
   const [retainersCollectedAed, setRetainersCollectedAed] = useState(0);
+  const [loading, setLoading] = useState(true);
 
   const [service, setService] = useState<ServiceKey | "ALL">(initialService);
   const [advisorId, setAdvisorId] = useState<string>(initialAdvisor);
+  const [quickFilter, setQuickFilter] = useState<QuickFilterKey>("ALL");
   const [search, setSearch] = useState("");
   const [viewMode, setViewMode] = useState<"kanban" | "table">("kanban");
-  const [selectedLeadId, setSelectedLeadId] = useState<number | null>(null);
-  const [addOpen, setAddOpen] = useState(false);
+  const [selectedLeadId, setSelectedLeadId] = useState<number | null>(
+    initialLeadParam ? Number(initialLeadParam) || null : null
+  );
+  const [hiddenLeadIds, setHiddenLeadIds] = useState<Set<number>>(new Set());
+  const [addOpen, setAddOpen] = useState(searchParams.get("add") === "1");
   const [dragLeadId, setDragLeadId] = useState<number | null>(null);
   const [currentUser, setCurrentUser] = useState<AdvisorDTO | null>(null);
+  const [stageGate, setStageGate] = useState<StageGatePrompt | null>(null);
+
+  // Saved Views
+  const [customViews, setCustomViews] = useState<SavedView[]>([]);
+  const [activeViewId, setActiveViewId] = useState<string>("builtin-all");
+  const [pinningView, setPinningView] = useState(false);
+  const [newViewLabel, setNewViewLabel] = useState("");
+
   const isAdmin = currentUser?.role === "admin";
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(SAVED_VIEWS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setCustomViews(parsed);
+      }
+    } catch {}
+  }, []);
 
   useEffect(() => {
     const srv = searchParams.get("service") as ServiceKey | null;
     if (srv && SERVICES[srv]) setService(srv);
     const adv = searchParams.get("advisorId");
     if (adv) setAdvisorId(adv);
+    const leadParam = searchParams.get("lead");
+    if (leadParam) {
+      const parsed = Number(leadParam);
+      if (parsed) setSelectedLeadId(parsed);
+    }
+    if (searchParams.get("add") === "1") {
+      setAddOpen(true);
+    }
   }, [searchParams]);
 
-  const loadData = useCallback(async () => {
-    const [lRes, aRes, dRes] = await Promise.all([
-      fetch("/api/leads"),
-      fetch("/api/advisors"),
-      fetch("/api/dashboard"),
-    ]);
-    const [lJson, aJson, dJson] = await Promise.all([
-      lRes.json(),
-      aRes.json(),
-      dRes.json(),
-    ]);
-    setLeads(lJson.leads ?? []);
-    setAdvisors(aJson.advisors ?? []);
-    setWeeklyLeads(dJson.weeklyLeads ?? []);
-    setSlaCompliancePct(dJson.kpis?.slaCompliancePct ?? 100);
-    setRetainersCollectedAed(dJson.kpis?.retainersCollectedAed ?? 0);
+  const selectLead = useCallback((id: number | null) => {
+    setSelectedLeadId(id);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (id !== null) {
+        url.searchParams.set("lead", String(id));
+      } else {
+        url.searchParams.delete("lead");
+      }
+      window.history.replaceState({}, "", url.toString());
+    }
+  }, []);
+
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const [lRes, aRes, dRes] = await Promise.all([
+        fetch("/api/leads"),
+        fetch("/api/advisors"),
+        fetch("/api/dashboard"),
+      ]);
+      const [lJson, aJson, dJson] = await Promise.all([
+        lRes.json(),
+        aRes.json(),
+        dRes.json(),
+      ]);
+      setLeads(lJson.leads ?? []);
+      setAdvisors(aJson.advisors ?? []);
+      setWeeklyLeads(dJson.weeklyLeads ?? []);
+      setSlaCompliancePct(dJson.kpis?.slaCompliancePct ?? 100);
+      setRetainersCollectedAed(dJson.kpis?.retainersCollectedAed ?? 0);
+    } finally {
+      if (!silent) setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
-  const serviceCounts = leads.reduce<Partial<Record<ServiceKey, number>>>(
+  const visibleLeads = useMemo(
+    () => leads.filter((l) => !hiddenLeadIds.has(l.id)),
+    [leads, hiddenLeadIds]
+  );
+
+  const serviceCounts = visibleLeads.reduce<Partial<Record<ServiceKey, number>>>(
     (acc, l) => {
       acc[l.service] = (acc[l.service] || 0) + 1;
       return acc;
@@ -87,55 +231,220 @@ function PipelineContent() {
     {}
   );
 
-  const filteredLeads = leads.filter((l) => {
-    if (service !== "ALL" && l.service !== service) return false;
-    if (advisorId !== "ALL" && String(l.assignedAdvisorId) !== advisorId) {
-      return false;
-    }
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      const hay = `${l.fullName} ${l.phone} ${l.corridor} ${l.campaignName} ${l.language}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+  const filteredLeads = useMemo(() => {
+    return visibleLeads.filter((l) => {
+      if (service !== "ALL" && l.service !== service) return false;
+      if (advisorId !== "ALL" && String(l.assignedAdvisorId) !== advisorId) {
+        return false;
+      }
+      if (quickFilter === "UNTOUCHED" && (l.firstContactedAt || l.stage === "Lost")) {
+        return false;
+      }
+      if (quickFilter === "MISSING_DOCS" && l.docSummary.missing === 0) {
+        return false;
+      }
+      if (quickFilter === "RETAINER_PAID" && !isRetainerOrLater(l.service, l.stage)) {
+        return false;
+      }
+      if (search.trim()) {
+        const q = search.toLowerCase();
+        const hay =
+          `${l.fullName} ${l.phone} ${l.corridor} ${l.campaignName} ${l.language}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [visibleLeads, service, advisorId, quickFilter, search]);
+
+  const filteredLeadIds = useMemo(() => filteredLeads.map((l) => l.id), [filteredLeads]);
 
   const columns: string[] =
     service === "ALL" ? [...UNIFIED_STAGES] : SERVICES[service].stages;
 
-  async function moveLeadToStage(lead: LeadSummaryDTO, targetColumn: string) {
-    // When in ALL view, map unified column name to a concrete stage on that lead's service
+  function applySavedView(v: SavedView) {
+    setActiveViewId(v.id);
+    setService(v.service);
+    setAdvisorId(v.advisorId);
+    setQuickFilter(v.quickFilter);
+    setSearch(v.search);
+    setViewMode(v.viewMode);
+  }
+
+  function handleSaveCurrentView(e: React.FormEvent) {
+    e.preventDefault();
+    const label = newViewLabel.trim();
+    if (!label) return;
+    const view: SavedView = {
+      id: `custom-${Date.now()}`,
+      label,
+      service,
+      advisorId,
+      quickFilter,
+      search,
+      viewMode,
+    };
+    const next = [...customViews, view];
+    setCustomViews(next);
+    setActiveViewId(view.id);
+    setNewViewLabel("");
+    setPinningView(false);
+    try {
+      localStorage.setItem(SAVED_VIEWS_STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+    toast({ message: `Pinned view "${label}"`, tone: "success" });
+  }
+
+  function handleDeleteSavedView(id: string) {
+    const next = customViews.filter((v) => v.id !== id);
+    setCustomViews(next);
+    if (activeViewId === id) setActiveViewId("builtin-all");
+    try {
+      localStorage.setItem(SAVED_VIEWS_STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+  }
+
+  async function commitLeadPatch(
+    lead: LeadSummaryDTO,
+    payload: Record<string, unknown>,
+    toastMessage: string,
+    undoPayload?: Record<string, unknown>
+  ) {
+    const prevLeads = leads;
+
+    // Optimistic state update
+    setLeads((cur) =>
+      cur.map((item) => {
+        if (item.id !== lead.id) return item;
+        const next = { ...item };
+        if (typeof payload.stage === "string") {
+          next.stage = payload.stage;
+          if (payload.stage !== "New Lead" && !next.firstContactedAt) {
+            next.firstContactedAt = new Date().toISOString();
+          }
+        }
+        if (typeof payload.retainerPaidAed === "number") {
+          next.retainerPaidAed = payload.retainerPaidAed;
+        }
+        if (payload.assignedAdvisorId !== undefined) {
+          const advId = payload.assignedAdvisorId as number | null;
+          next.assignedAdvisorId = advId;
+          const adv = advisors.find((a) => a.id === advId) ?? null;
+          next.advisor = adv
+            ? {
+                id: adv.id,
+                name: adv.name,
+                title: adv.title,
+                avatarColor: adv.avatarColor,
+              }
+            : null;
+        }
+        return next;
+      })
+    );
+
+    try {
+      const res = await fetch(`/api/leads/${lead.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        setLeads(prevLeads);
+        toast({ message: "Update failed — reverted", tone: "danger" });
+        return;
+      }
+
+      toast({
+        message: toastMessage,
+        tone: "success",
+        onUndo: undoPayload
+          ? async () => {
+              setLeads(prevLeads);
+              await fetch(`/api/leads/${lead.id}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(undoPayload),
+              });
+              loadData(true);
+            }
+          : undefined,
+      });
+
+      loadData(true);
+    } catch {
+      setLeads(prevLeads);
+      toast({ message: "Network error — reverted", tone: "danger" });
+    }
+  }
+
+  async function moveLeadToStage(
+    lead: LeadSummaryDTO,
+    targetColumn: string,
+    skipGate = false
+  ) {
     let concreteStage = targetColumn;
     if (service === "ALL") {
       const stages = SERVICES[lead.service].stages;
       if (targetColumn === "New Lead") concreteStage = "New Lead";
       else if (targetColumn === "Contacted") concreteStage = "Contacted";
-      else if (targetColumn === "Qualified / Assessment") concreteStage = stages[2] || "Contacted";
-      else if (targetColumn === "Retainer Paid") concreteStage = "Retainer Paid";
-      else if (targetColumn === "Processing / Filed") concreteStage = stages[5] || "Retainer Paid";
-      else concreteStage = stages[stages.length - 2] || "Approved";
+      else if (targetColumn === "Qualified / Assessment") {
+        concreteStage = stages[2] || "Contacted";
+      } else if (targetColumn === "Retainer Paid") concreteStage = "Retainer Paid";
+      else if (targetColumn === "Processing / Filed") {
+        concreteStage = stages[5] || "Retainer Paid";
+      } else concreteStage = stages[stages.length - 2] || "Approved";
     }
 
     if (concreteStage === lead.stage) return;
 
-    await fetch(`/api/leads/${lead.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ stage: concreteStage }),
-    });
-    loadData();
+    // Stage-gate checks
+    if (!skipGate) {
+      if (concreteStage === "Retainer Paid" && lead.retainerPaidAed === 0) {
+        setStageGate({
+          lead,
+          targetStage: concreteStage,
+          kind: "RETAINER",
+          retainerInput: String(
+            lead.dealValueAed || SERVICES[lead.service].defaultDealAed
+          ),
+        });
+        return;
+      }
+      if (FILING_STAGES.has(concreteStage) && lead.docSummary.missing > 0) {
+        setStageGate({
+          lead,
+          targetStage: concreteStage,
+          kind: "DOCS",
+          retainerInput: String(lead.retainerPaidAed),
+        });
+        return;
+      }
+    }
+
+    await commitLeadPatch(
+      lead,
+      { stage: concreteStage },
+      `${lead.fullName} moved to ${concreteStage}`,
+      { stage: lead.stage, firstContactedAt: lead.firstContactedAt }
+    );
   }
 
-  const untouchedCount = leads.filter((l) => !l.firstContactedAt).length;
+  const untouchedCount = visibleLeads.filter(
+    (l) => !l.firstContactedAt && l.stage !== "Lost"
+  ).length;
+
+  const allViews = [...BUILTIN_VIEWS, ...customViews];
 
   return (
     <AppShell
       serviceCounts={serviceCounts}
       untouchedCount={untouchedCount}
       onUserLoaded={setCurrentUser}
+      onSelectLead={(id) => selectLead(id)}
+      onAddLead={() => setAddOpen(true)}
     >
       <div className="flex flex-col">
-        {/* Top Utility Bar (matches Reference 1) */}
+        {/* Top Utility Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-6 py-3.5">
           <div className="flex flex-1 flex-wrap items-center gap-3">
             <div className="relative w-full max-w-[260px]">
@@ -146,7 +455,10 @@ function PipelineContent() {
               <input
                 type="search"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setActiveViewId("");
+                }}
                 placeholder="Search leads"
                 aria-label="Search leads"
                 className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] py-1.5 pl-9 pr-3 text-[14px] outline-none focus:border-[var(--bg-obsidian)] focus:bg-[var(--bg-canvas)]"
@@ -157,7 +469,10 @@ function PipelineContent() {
             <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[var(--bg-subtle)] p-1">
               <button
                 type="button"
-                onClick={() => setService("ALL")}
+                onClick={() => {
+                  setService("ALL");
+                  setActiveViewId("");
+                }}
                 className={`rounded-md px-2.5 py-1 text-[13px] font-medium ${
                   service === "ALL"
                     ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs"
@@ -170,7 +485,10 @@ function PipelineContent() {
                 <button
                   key={s.key}
                   type="button"
-                  onClick={() => setService(s.key)}
+                  onClick={() => {
+                    setService(s.key);
+                    setActiveViewId("");
+                  }}
                   className={`rounded-md px-2.5 py-1 text-[13px] font-medium ${
                     service === s.key
                       ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs"
@@ -185,19 +503,25 @@ function PipelineContent() {
 
           <div className="flex flex-wrap items-center gap-2.5">
             {isAdmin && (
-              <select
+              <SelectDropdown
                 value={advisorId}
-                onChange={(e) => setAdvisorId(e.target.value)}
-                aria-label="Filter by advisor"
-                className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px] text-[var(--text-secondary)]"
-              >
-                <option value="ALL">All advisors</option>
-                {advisors.map((a) => (
-                  <option key={a.id} value={String(a.id)}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => {
+                  setAdvisorId(val);
+                  setActiveViewId("");
+                }}
+                ariaLabel="Filter by advisor"
+                size="sm"
+                tone="subtle"
+                align="right"
+                options={[
+                  { value: "ALL", label: "All advisors" },
+                  ...advisors.map((a) => ({
+                    value: String(a.id),
+                    label: a.name,
+                    dotColor: a.avatarColor,
+                  })),
+                ]}
+              />
             )}
 
             <div className="flex rounded-lg bg-[var(--bg-subtle)] p-1">
@@ -236,12 +560,90 @@ function PipelineContent() {
           </div>
         </div>
 
-        {/* Warm-Alabaster Telemetry Band (Reference 1 signature strip) */}
+        {/* Saved Views Tab Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-6 py-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {allViews.map((v) => {
+              const active = activeViewId === v.id;
+              return (
+                <div
+                  key={v.id}
+                  className={`inline-flex items-center rounded-lg border text-[12px] font-medium transition-colors ${
+                    active
+                      ? "border-[var(--bg-obsidian)] bg-[var(--bg-obsidian)] text-white"
+                      : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => applySavedView(v)}
+                    className="px-2.5 py-1"
+                  >
+                    {v.label}
+                  </button>
+                  {!v.builtin && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteSavedView(v.id)}
+                      aria-label={`Remove saved view ${v.label}`}
+                      className={`pr-2 pl-0.5 opacity-70 hover:opacity-100`}
+                    >
+                      <X className="h-3 w-3" strokeWidth={1.75} />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {!pinningView ? (
+            <button
+              type="button"
+              onClick={() => setPinningView(true)}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[12px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+            >
+              <Bookmark className="h-3.5 w-3.5" strokeWidth={1.5} />
+              Pin current view
+            </button>
+          ) : (
+            <form onSubmit={handleSaveCurrentView} className="flex items-center gap-1.5">
+              <input
+                type="text"
+                autoFocus
+                value={newViewLabel}
+                onChange={(e) => setNewViewLabel(e.target.value)}
+                placeholder="View name (e.g. Malayalam Work)"
+                className="rounded-lg border border-[var(--border-strong)] px-2.5 py-1 text-[12px] outline-none focus:border-[var(--bg-obsidian)]"
+              />
+              <button
+                type="submit"
+                className="rounded-lg bg-[var(--bg-obsidian)] px-2.5 py-1 text-[12px] font-medium text-white"
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPinningView(false);
+                  setNewViewLabel("");
+                }}
+                className="rounded-lg px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
+              >
+                Cancel
+              </button>
+            </form>
+          )}
+        </div>
+
+        {/* Warm-Alabaster Telemetry Band */}
         <section
           aria-label="Pipeline telemetry"
           className="border-b border-[var(--border-hairline)] bg-[var(--bg-band)] px-6 py-5"
         >
-          <div className="grid grid-cols-1 items-center gap-6 md:grid-cols-12">
+          {loading ? (
+            <PipelineTelemetrySkeleton />
+          ) : (
+          <div className="animate-fade-only grid grid-cols-1 items-center gap-6 md:grid-cols-12">
             <div className="md:col-span-4">
               <WeeklyLeadsChart data={weeklyLeads} />
             </div>
@@ -256,7 +658,7 @@ function PipelineContent() {
             <div className="grid grid-cols-2 gap-4 md:col-span-4">
               <div>
                 <div className="tabular-nums whitespace-nowrap text-[26px] font-semibold tracking-[-0.02em]">
-                  {filteredLeads.length}
+                  {loading ? "—" : filteredLeads.length}
                 </div>
                 <Link
                   href="/tasks"
@@ -269,7 +671,7 @@ function PipelineContent() {
 
               <div>
                 <div className="tabular-nums whitespace-nowrap text-[26px] font-semibold tracking-[-0.02em]">
-                  {formatAed(retainersCollectedAed)}
+                  {loading ? "—" : formatAed(retainersCollectedAed)}
                 </div>
                 <Link
                   href="/campaigns"
@@ -281,11 +683,35 @@ function PipelineContent() {
               </div>
             </div>
           </div>
+          )}
         </section>
 
         {/* Kanban Board or Table View */}
-        {viewMode === "kanban" ? (
-          <div className="overflow-x-auto px-6 py-6">
+        {loading ? (
+          viewMode === "kanban" ? (
+            <KanbanBoardSkeleton columns={columns.length} />
+          ) : (
+            <div className="px-6 py-6">
+              <div className="table-wrapper rounded-2xl border border-[var(--border-hairline)] p-4">
+                <table>
+                  <thead>
+                    <tr className="border-b border-[var(--border-hairline)] text-[13px] text-[var(--text-muted)]">
+                      <th className="py-2.5 pr-4 font-medium">Client</th>
+                      <th className="py-2.5 px-3 font-medium">Service</th>
+                      <th className="py-2.5 px-3 font-medium">Stage</th>
+                      <th className="py-2.5 px-3 font-medium">Corridor</th>
+                      <th className="py-2.5 px-3 font-medium">Advisor</th>
+                      <th className="py-2.5 px-3 font-medium">Docs</th>
+                      <th className="py-2.5 pl-3 text-right font-medium">Value</th>
+                    </tr>
+                  </thead>
+                  <TableRowsSkeleton rows={7} cols={7} hasSelectCols />
+                </table>
+              </div>
+            </div>
+          )
+        ) : viewMode === "kanban" ? (
+          <div key="view-kanban" className="animate-fade-in overflow-x-auto px-6 py-6">
             <div className="flex min-w-max gap-4">
               {columns.map((col) => {
                 const colLeads = filteredLeads.filter((l) =>
@@ -320,35 +746,48 @@ function PipelineContent() {
                     <div className="flex min-h-[260px] flex-col gap-3 rounded-xl bg-[var(--bg-subtle)] p-2">
                       {colLeads.map((card) => {
                         const isSelected = selectedLeadId === card.id;
+                        const liveSla = getLiveSlaState(
+                          card.createdAt,
+                          card.firstContactedAt,
+                          nowMs,
+                          card.stage
+                        );
                         return (
                           <article
                             key={card.id}
                             draggable
                             onDragStart={() => setDragLeadId(card.id)}
-                            onClick={() => setSelectedLeadId(card.id)}
-                            className={`cursor-pointer rounded-xl border p-4 transition-[background-color,border-color,color] duration-150 ${
+                            onClick={() => selectLead(card.id)}
+                            className={`animate-card-in cursor-pointer rounded-xl border p-4 transition-all duration-200 ease-out ${
                               isSelected
-                                ? "border-[var(--bg-obsidian)] bg-[var(--bg-obsidian)] text-white"
-                                : "border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                                ? "border-[var(--bg-obsidian)] bg-[var(--bg-obsidian)] text-white shadow-sm"
+                                : "border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:-translate-y-[1px] hover:border-[var(--border-strong)] hover:shadow-xs"
                             }`}
                           >
                             <div className="flex items-start justify-between gap-2">
                               <h3 className="text-[15px] font-medium leading-snug">
                                 {card.fullName}
                               </h3>
-                              {(card.slaBreached || card.slaPending) && (
+                              {liveSla.active && (
                                 <span
                                   title={
-                                    card.slaBreached
+                                    liveSla.breached
                                       ? "15m SLA breached"
-                                      : "New untouched lead"
+                                      : "Live 15m SLA countdown"
                                   }
-                                  className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                                    card.slaBreached
-                                      ? "bg-[var(--status-danger)]"
-                                      : "bg-[var(--accent)]"
+                                  className={`tabular-nums inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${
+                                    isSelected
+                                      ? "bg-white/15 text-white"
+                                      : liveSla.breached
+                                      ? "bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
+                                      : liveSla.warning
+                                      ? "bg-[var(--status-warn-bg)] text-[var(--status-warn)]"
+                                      : "bg-[var(--bg-band)] text-[var(--text-secondary)]"
                                   }`}
-                                />
+                                >
+                                  <Clock className="h-2.5 w-2.5" strokeWidth={1.75} />
+                                  {liveSla.label}
+                                </span>
                               )}
                             </div>
 
@@ -410,7 +849,7 @@ function PipelineContent() {
             </div>
           </div>
         ) : (
-          <div className="px-6 py-6">
+          <div key="view-table" className="animate-fade-in px-6 py-6">
             <div
               tabIndex={0}
               role="region"
@@ -433,7 +872,7 @@ function PipelineContent() {
                   {filteredLeads.map((l) => (
                     <tr
                       key={l.id}
-                      onClick={() => setSelectedLeadId(l.id)}
+                      onClick={() => selectLead(l.id)}
                       className="cursor-pointer"
                     >
                       <th className="py-3 pr-4">
@@ -445,14 +884,61 @@ function PipelineContent() {
                       <td data-label="Service" className="py-3 px-3">
                         {SERVICES[l.service].label}
                       </td>
-                      <td data-label="Stage" className="py-3 px-3 font-medium">
-                        {l.stage}
+                      <td
+                        data-label="Stage"
+                        className="py-2.5 px-3"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <SelectDropdown
+                          ariaLabel={`Stage for ${l.fullName}`}
+                          value={l.stage}
+                          size="xs"
+                          tone="subtle"
+                          onChange={(val) => moveLeadToStage(l, val)}
+                          options={SERVICES[l.service].stages.map((st) => ({
+                            value: st,
+                            label: st,
+                          }))}
+                        />
                       </td>
                       <td data-label="Corridor" className="py-3 px-3">
                         {l.corridor}
                       </td>
-                      <td data-label="Advisor" className="py-3 px-3">
-                        {l.advisor?.name || "Unassigned"}
+                      <td
+                        data-label="Advisor"
+                        className="py-2.5 px-3"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {isAdmin ? (
+                          <SelectDropdown
+                            ariaLabel={`Advisor for ${l.fullName}`}
+                            value={l.assignedAdvisorId ? String(l.assignedAdvisorId) : ""}
+                            size="xs"
+                            tone="subtle"
+                            onChange={(val) => {
+                              const nextAdv = val ? Number(val) : null;
+                              const advName =
+                                advisors.find((a) => a.id === nextAdv)?.name ||
+                                "Unassigned";
+                              commitLeadPatch(
+                                l,
+                                { assignedAdvisorId: nextAdv },
+                                `${l.fullName} assigned to ${advName}`,
+                                { assignedAdvisorId: l.assignedAdvisorId }
+                              );
+                            }}
+                            options={[
+                              { value: "", label: "Unassigned" },
+                              ...advisors.map((a) => ({
+                                value: String(a.id),
+                                label: a.name,
+                                dotColor: a.avatarColor,
+                              })),
+                            ]}
+                          />
+                        ) : (
+                          l.advisor?.name || "Unassigned"
+                        )}
                       </td>
                       <td data-label="Docs" className="py-3 px-3 tabular-nums">
                         {l.docSummary.verified}/{l.docSummary.total}
@@ -472,18 +958,124 @@ function PipelineContent() {
         )}
       </div>
 
+      {/* Stage-Gate Retainer / Document Warning Modal */}
+      {stageGate && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Stage gate check"
+          className="animate-fade-only fixed inset-0 z-[85] flex items-center justify-center bg-black/35 px-4 backdrop-blur-[2px]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setStageGate(null);
+          }}
+        >
+          <div className="animate-modal-in w-full max-w-[420px] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-5 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <AlertTriangle
+                className="mt-0.5 h-5 w-5 shrink-0 text-[var(--status-warn)]"
+                strokeWidth={1.75}
+              />
+              <div>
+                <h3 className="text-[16px] font-semibold text-[var(--text-primary)]">
+                  {stageGate.kind === "RETAINER"
+                    ? `Record retainer for ${stageGate.lead.fullName}`
+                    : `${stageGate.lead.docSummary.missing} missing document(s)`}
+                </h3>
+                <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
+                  {stageGate.kind === "RETAINER"
+                    ? `Moving to "${stageGate.targetStage}" updates revenue & ROAS. Confirm the AED retainer collected.`
+                    : `${stageGate.lead.fullName} still has ${stageGate.lead.docSummary.missing} missing checklist item(s) before "${stageGate.targetStage}".`}
+                </p>
+              </div>
+            </div>
+
+            {stageGate.kind === "RETAINER" && (
+              <div className="mt-4">
+                <label
+                  htmlFor="stage-gate-retainer"
+                  className="mb-1 block text-[12px] font-medium text-[var(--text-secondary)]"
+                >
+                  Retainer collected (AED)
+                </label>
+                <input
+                  id="stage-gate-retainer"
+                  type="number"
+                  min={0}
+                  autoFocus
+                  value={stageGate.retainerInput}
+                  onChange={(e) =>
+                    setStageGate((prev) =>
+                      prev ? { ...prev, retainerInput: e.target.value } : null
+                    )
+                  }
+                  className="tabular-nums w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-[14px] outline-none focus:border-[var(--bg-obsidian)]"
+                />
+              </div>
+            )}
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setStageGate(null)}
+                className="rounded-lg border border-[var(--border-strong)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const gate = stageGate;
+                  setStageGate(null);
+                  if (gate.kind === "RETAINER") {
+                    const amount = Math.max(0, Number(gate.retainerInput) || 0);
+                    commitLeadPatch(
+                      gate.lead,
+                      { stage: gate.targetStage, retainerPaidAed: amount },
+                      `${gate.lead.fullName} moved to ${gate.targetStage} (${formatAed(amount)})`,
+                      {
+                        stage: gate.lead.stage,
+                        retainerPaidAed: gate.lead.retainerPaidAed,
+                      }
+                    );
+                  } else {
+                    moveLeadToStage(gate.lead, gate.targetStage, true);
+                  }
+                }}
+                className="rounded-lg bg-[var(--bg-obsidian)] px-3.5 py-1.5 text-[13px] font-medium text-white hover:opacity-90"
+              >
+                {stageGate.kind === "RETAINER" ? "Save & move" : "Move anyway"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <AddLeadModal
         open={addOpen}
         onClose={() => setAddOpen(false)}
-        onCreated={loadData}
+        onCreated={() => loadData(true)}
+        onOpenExistingLead={(id) => selectLead(id)}
+        existingLeads={visibleLeads}
         defaultService={service === "ALL" ? "STUDY" : service}
       />
       <LeadDetailDrawer
         leadId={selectedLeadId}
         advisors={advisors}
         isAdmin={isAdmin}
-        onClose={() => setSelectedLeadId(null)}
-        onUpdated={loadData}
+        leadIds={filteredLeadIds}
+        onNavigateLead={(id) => selectLead(id)}
+        onOptimisticDelete={(id) =>
+          setHiddenLeadIds((prev) => new Set(prev).add(id))
+        }
+        onCancelDelete={(id) =>
+          setHiddenLeadIds((prev) => {
+            const next = new Set(prev);
+            next.delete(id);
+            return next;
+          })
+        }
+        onClose={() => selectLead(null)}
+        onUpdated={() => loadData(true)}
       />
     </AppShell>
   );
@@ -491,13 +1083,7 @@ function PipelineContent() {
 
 export default function PipelinePage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-dvh items-center justify-center text-[14px] text-[var(--text-muted)]">
-          Loading pipeline...
-        </div>
-      }
-    >
+    <Suspense fallback={<KanbanBoardSkeleton />}>
       <PipelineContent />
     </Suspense>
   );

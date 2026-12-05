@@ -1068,20 +1068,17 @@ export function LeadDetailDrawer({
                     >
                       Log as
                     </label>
-                    <select
+                    <SelectDropdown
                       id="log-activity-type"
                       value={logType}
-                      onChange={(e) =>
-                        setLogType(e.target.value as LoggableActivityType)
-                      }
-                      className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--bg-obsidian)]"
-                    >
-                      {LOG_ACTIVITY_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => setLogType(val as LoggableActivityType)}
+                      ariaLabel="Log activity type"
+                      size="sm"
+                      options={LOG_ACTIVITY_OPTIONS.map((opt) => ({
+                        value: opt.value,
+                        label: opt.label,
+                      }))}
+                    />
                     <button
                       type="button"
                       disabled={saving || !noteBody.trim()}

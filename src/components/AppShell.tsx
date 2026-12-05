@@ -17,7 +17,10 @@ import {
   Menu,
   X,
   LogOut,
+  Search,
 } from "lucide-react";
+import { CommandPalette } from "@/components/CommandPalette";
+import { AppShellSkeleton } from "@/components/Skeletons";
 import type { AdvisorDTO } from "@/types/crm";
 import type { ServiceKey } from "@/lib/domain";
 
@@ -28,6 +31,8 @@ interface AppShellProps {
   overdueCount?: number;
   requireAdminPage?: boolean;
   onUserLoaded?: (user: AdvisorDTO) => void;
+  onSelectLead?: (leadId: number) => void;
+  onAddLead?: () => void;
 }
 
 const PRIMARY_NAV = [
@@ -77,13 +82,27 @@ export function AppShell({
   overdueCount = 0,
   requireAdminPage = false,
   onUserLoaded,
+  onSelectLead,
+  onAddLead,
 }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [currentUser, setCurrentUser] = useState<AdvisorDTO | null>(cachedUser);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>(cachedAdvisors);
   const [authChecked, setAuthChecked] = useState(Boolean(cachedUser));
+
+  useEffect(() => {
+    function handleShortcut(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    }
+    window.addEventListener("keydown", handleShortcut);
+    return () => window.removeEventListener("keydown", handleShortcut);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -173,6 +192,24 @@ export function AppShell({
             <X className="h-4 w-4" strokeWidth={1.5} />
           </button>
         </div>
+
+        {/* Global Command Palette Trigger */}
+        <button
+          type="button"
+          onClick={() => {
+            setMobileOpen(false);
+            setPaletteOpen(true);
+          }}
+          className="flex w-full items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[13px] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Search className="h-3.5 w-3.5" strokeWidth={1.5} />
+            <span>Quick jump...</span>
+          </span>
+          <kbd className="rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+            ⌘K
+          </kbd>
+        </button>
 
         {/* Primary navigation */}
         <nav aria-label="Main navigation" className="space-y-1">
@@ -327,11 +364,7 @@ export function AppShell({
   );
 
   if (!authChecked) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center bg-[var(--bg-canvas)] text-[14px] text-[var(--text-muted)]">
-        Checking session...
-      </div>
-    );
+    return <AppShellSkeleton pathname={pathname} />;
   }
 
   return (
@@ -363,17 +396,27 @@ export function AppShell({
         {mobileOpen && (
           <div className="fixed inset-0 z-50 flex lg:hidden">
             <div
-              className="fixed inset-0 bg-black/35"
+              className="animate-fade-only fixed inset-0 bg-black/35 backdrop-blur-[1px]"
               onClick={() => setMobileOpen(false)}
             />
-            <div className="relative z-10 h-full w-[260px] border-r border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
+            <div className="animate-fade-in relative z-10 h-full w-[260px] border-r border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
               {sidebarContent}
             </div>
           </div>
         )}
 
-        <main className="min-w-0 flex-1">{children}</main>
+        <main key={pathname} className="animate-fade-in min-w-0 flex-1">
+          {children}
+        </main>
       </div>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        isAdmin={isAdmin}
+        onSelectLead={onSelectLead}
+        onAddLead={onAddLead}
+      />
     </div>
   );
 }
