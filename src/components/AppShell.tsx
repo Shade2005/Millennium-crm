@@ -176,7 +176,7 @@ export function AppShell({
             <img
               src="/millennium-logo.png"
               alt="Millennium Advisory"
-              className="h-9 w-auto object-contain"
+              className="h-14 w-auto max-w-[192px] object-contain"
             />
           </Link>
           <button
@@ -388,7 +388,7 @@ export function AppShell({
             <img
               src="/millennium-logo.png"
               alt="Millennium Advisory"
-              className="h-8 w-auto object-contain"
+              className="h-11 w-auto object-contain"
             />
           </Link>
           <button
