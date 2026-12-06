@@ -1,9 +1,14 @@
 import crypto from "crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { eq, gt, and } from "drizzle-orm";
 import { db } from "@/db";
 import { advisors, sessions } from "@/db/schema";
+import {
+  getClientIpFromHeaders,
+  getOfficeAccessConfig,
+  isIpAllowedForRole,
+} from "@/lib/office-access";
 
 export const SESSION_COOKIE_NAME = "ma_crm_session";
 const SESSION_DAYS = 14;
@@ -71,6 +76,19 @@ export async function getSessionAdvisor(): Promise<PublicAdvisor | null> {
   return rows[0] ?? null;
 }
 
+export const OFFICE_IP_ERROR_MESSAGE =
+  "Office network required. Please connect to the Millennium Advisory office Wi-Fi.";
+
+export async function isAdvisorAllowedFromCurrentIp(
+  role: PublicAdvisor["role"]
+): Promise<boolean> {
+  if (role === "admin") return true;
+  const [config, hdrs] = await Promise.all([getOfficeAccessConfig(), headers()]);
+  if (!config.enabled) return true;
+  const clientIp = getClientIpFromHeaders(hdrs);
+  return isIpAllowedForRole(role, clientIp, config);
+}
+
 export async function requireAuth(): Promise<
   { advisor: PublicAdvisor; error?: never } | { advisor?: never; error: NextResponse }
 > {
@@ -78,6 +96,15 @@ export async function requireAuth(): Promise<
   if (!advisor) {
     return {
       error: NextResponse.json({ error: "Authentication required." }, { status: 401 }),
+    };
+  }
+  const allowed = await isAdvisorAllowedFromCurrentIp(advisor.role);
+  if (!allowed) {
+    return {
+      error: NextResponse.json(
+        { error: OFFICE_IP_ERROR_MESSAGE, code: "OFFICE_IP_REQUIRED" },
+        { status: 403 }
+      ),
     };
   }
   return { advisor };

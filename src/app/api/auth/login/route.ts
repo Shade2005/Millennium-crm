@@ -4,7 +4,12 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { advisors } from "@/db/schema";
-import { createSession, SESSION_COOKIE_NAME } from "@/lib/auth";
+import {
+  createSession,
+  isAdvisorAllowedFromCurrentIp,
+  OFFICE_IP_ERROR_MESSAGE,
+  SESSION_COOKIE_NAME,
+} from "@/lib/auth";
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -32,6 +37,14 @@ export async function POST(req: NextRequest) {
     const ok = await bcrypt.compare(parsed.data.password, advisor.passwordHash);
     if (!ok) {
       return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
+    }
+
+    const ipAllowed = await isAdvisorAllowedFromCurrentIp(advisor.role);
+    if (!ipAllowed) {
+      return NextResponse.json(
+        { error: OFFICE_IP_ERROR_MESSAGE, code: "OFFICE_IP_REQUIRED" },
+        { status: 403 }
+      );
     }
 
     const token = await createSession(advisor.id);

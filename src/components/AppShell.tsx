@@ -114,10 +114,15 @@ export function AppShell({
 
     fetch("/api/auth/me")
       .then(async (res) => {
-        if (res.status === 401) {
+        if (res.status === 401 || res.status === 403) {
+          const data = await res.json().catch(() => ({}));
           cachedUser = null;
           cachedAdvisors = [];
-          router.replace("/login");
+          router.replace(
+            data?.code === "OFFICE_IP_REQUIRED"
+              ? "/login?reason=office_ip"
+              : "/login"
+          );
           return null;
         }
         const data = await res.json();

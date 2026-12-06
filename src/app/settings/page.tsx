@@ -11,9 +11,12 @@ import {
   X,
   AlertCircle,
   UserPlus,
+  Shield,
+  Wifi,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { SelectDropdown } from "@/components/SelectDropdown";
+import { useToast } from "@/components/ToastProvider";
 import {
   SettingsRoutingListSkeleton,
   SettingsTeamTableSkeleton,
@@ -33,10 +36,18 @@ interface RoutingRuleRow {
 }
 
 export default function SettingsPage() {
+  const { toast } = useToast();
   const [currentUser, setCurrentUser] = useState<AdvisorDTO | null>(null);
   const [rules, setRules] = useState<RoutingRuleRow[]>([]);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Office IP Access Control state
+  const [officeIpEnabled, setOfficeIpEnabled] = useState(false);
+  const [allowedIps, setAllowedIps] = useState<string[]>([]);
+  const [currentDetectedIp, setCurrentDetectedIp] = useState("");
+  const [newIpInput, setNewIpInput] = useState("");
+  const [savingOfficeAccess, setSavingOfficeAccess] = useState(false);
 
   // Team member modal state (Add or Edit)
   const [memberModalOpen, setMemberModalOpen] = useState(false);
@@ -80,10 +91,17 @@ export default function SettingsPage() {
   const loadAll = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const [rRes, aRes] = await Promise.all([
+      const [rRes, aRes, oRes] = await Promise.all([
         fetch("/api/routing-rules"),
         fetch("/api/advisors?includeInactive=true"),
+        fetch("/api/settings/office-access"),
       ]);
+      if (oRes.ok) {
+        const oJson = await oRes.json();
+        setOfficeIpEnabled(Boolean(oJson.enabled));
+        setAllowedIps(Array.isArray(oJson.allowedIps) ? oJson.allowedIps : []);
+        setCurrentDetectedIp(oJson.currentIp || "");
+      }
       if (!rRes.ok || !aRes.ok) return;
       const [rJson, aJson] = await Promise.all([rRes.json(), aRes.json()]);
       setRules(rJson.rules ?? []);
@@ -151,6 +169,57 @@ export default function SettingsPage() {
           : prev
         : [...prev, srv]
     );
+  }
+
+  async function saveOfficeAccessSettings(
+    nextEnabled = officeIpEnabled,
+    nextIps = allowedIps
+  ) {
+    setSavingOfficeAccess(true);
+    try {
+      const res = await fetch("/api/settings/office-access", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled: nextEnabled,
+          allowedIps: nextIps,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast({ message: data.error || "Could not save office access settings", tone: "danger" });
+        return;
+      }
+      setOfficeIpEnabled(Boolean(data.enabled));
+      setAllowedIps(data.allowedIps ?? []);
+      if (data.currentIp) setCurrentDetectedIp(data.currentIp);
+      toast({
+        message: data.enabled
+          ? "Office IP restriction enabled for Sales Advisors"
+          : "Office IP restriction turned off",
+        tone: "success",
+      });
+    } catch {
+      toast({ message: "Network error saving office access settings", tone: "danger" });
+    } finally {
+      setSavingOfficeAccess(false);
+    }
+  }
+
+  function handleAddIp(ipRaw: string) {
+    const clean = ipRaw.trim();
+    if (!clean) return;
+    if (allowedIps.includes(clean)) {
+      toast({ message: `${clean} is already in the allowlist` });
+      return;
+    }
+    const next = [...allowedIps, clean];
+    setAllowedIps(next);
+    setNewIpInput("");
+  }
+
+  function handleRemoveIp(ip: string) {
+    setAllowedIps((prev) => prev.filter((x) => x !== ip));
   }
 
   async function handleSaveMember(e: React.FormEvent) {
@@ -652,6 +721,134 @@ export default function SettingsPage() {
             </form>
           </section>
         </div>
+
+        {/* Office IP Access Control */}
+        <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--brand-blue-soft)] text-[var(--brand-blue)]">
+                <Shield className="h-4 w-4" strokeWidth={1.75} />
+              </div>
+              <div>
+                <h2 className="text-[16px] font-semibold">
+                  Office IP access control
+                </h2>
+                <p className="mt-0.5 text-[13px] text-[var(--text-muted)]">
+                  Restrict Sales Advisors to the Millennium Advisory office Wi-Fi IP. Admins and Meta Lead Ads webhooks are always exempt.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={officeIpEnabled}
+              onClick={() => setOfficeIpEnabled((prev) => !prev)}
+              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[13px] font-medium transition-colors ${
+                officeIpEnabled
+                  ? "border-transparent bg-[var(--status-ok-bg)] text-[var(--status-ok)]"
+                  : "border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+              }`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  officeIpEnabled ? "bg-[var(--status-ok)]" : "bg-[var(--text-muted)]"
+                }`}
+              />
+              {officeIpEnabled ? "Enabled for Sales" : "Disabled"}
+            </button>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-4 border-t border-[var(--border-hairline)] pt-4 lg:grid-cols-2">
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--bg-band)] px-3.5 py-2.5 text-[13px]">
+                <span className="inline-flex items-center gap-2 text-[var(--text-secondary)]">
+                  <Wifi className="h-4 w-4 text-[var(--brand-blue)]" strokeWidth={1.6} />
+                  <span>Your current IP:</span>
+                  <code className="tabular-nums rounded bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[12px] font-medium text-[var(--text-primary)]">
+                    {currentDetectedIp || "Detecting..."}
+                  </code>
+                </span>
+                {currentDetectedIp && (
+                  <button
+                    type="button"
+                    onClick={() => handleAddIp(currentDetectedIp)}
+                    className="rounded-lg bg-[var(--brand-blue)] px-2.5 py-1 text-[12px] font-medium text-white hover:bg-[var(--brand-blue-hover)]"
+                  >
+                    + Add my current IP
+                  </button>
+                )}
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newIpInput}
+                  onChange={(e) => setNewIpInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddIp(newIpInput);
+                    }
+                  }}
+                  placeholder="Enter office public IP (e.g. 94.200.123.45)"
+                  aria-label="Add office IP address"
+                  className="tabular-nums flex-1 rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-[13px] outline-none focus:border-[var(--brand-blue)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleAddIp(newIpInput)}
+                  disabled={!newIpInput.trim()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-[13px] font-medium hover:bg-[var(--bg-subtle)] disabled:opacity-40"
+                >
+                  <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Add IP
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <div className="text-[12px] font-medium text-[var(--text-muted)]">
+                Allowed office IPs ({allowedIps.length})
+              </div>
+              {allowedIps.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)] px-3.5 py-3 text-[13px] text-[var(--text-muted)]">
+                  No office IPs added yet. Click <strong>+ Add my current IP</strong> when you’re on the office Wi-Fi.
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {allowedIps.map((ip) => (
+                    <span
+                      key={ip}
+                      className="tabular-nums inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[13px] font-medium text-[var(--text-primary)]"
+                    >
+                      <span>{ip}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveIp(ip)}
+                        aria-label={`Remove ${ip}`}
+                        className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger)]"
+                      >
+                        <X className="h-3 w-3" strokeWidth={1.75} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={savingOfficeAccess}
+                  onClick={() => saveOfficeAccessSettings()}
+                  className="rounded-lg bg-[var(--bg-obsidian)] px-4 py-1.5 text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+                >
+                  {savingOfficeAccess ? "Saving..." : "Save access settings"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
 
       {/* Add / Edit Team Member Dialog */}
