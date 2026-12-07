@@ -9,10 +9,13 @@ import {
   SERVICE_LIST,
   type ServiceKey,
 } from "@/lib/domain";
+import { processDueAutoAssignments } from "@/lib/lead-service";
 
 export async function GET() {
   const auth = await requireAuth();
   if (auth.error) return auth.error;
+
+  await processDueAutoAssignments();
 
   const isAdmin = auth.advisor.role === "admin";
 

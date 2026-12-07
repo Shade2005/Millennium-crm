@@ -37,6 +37,7 @@ export interface LeadSummaryDTO {
   notes: string;
   firstContactedAt: string | null;
   nextFollowupAt: string | null;
+  autoAssignAt?: string | null;
   createdAt: string;
   updatedAt: string;
   advisor: {

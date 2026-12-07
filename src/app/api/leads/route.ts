@@ -4,7 +4,10 @@ import { z } from "zod";
 import { db } from "@/db";
 import { activities, advisors, leadDocuments, leads } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
-import { createLeadWithDefaults } from "@/lib/lead-service";
+import {
+  createLeadWithDefaults,
+  processDueAutoAssignments,
+} from "@/lib/lead-service";
 import type { LeadSource, ServiceKey } from "@/lib/domain";
 
 const PHONE_REGEX = /^\+[1-9]\d{6,14}$/;
@@ -46,6 +49,8 @@ const createLeadSchema = z.object({
 export async function GET(req: NextRequest) {
   const auth = await requireAuth();
   if (auth.error) return auth.error;
+
+  await processDueAutoAssignments();
 
   const isAdmin = auth.advisor.role === "admin";
   const sp = req.nextUrl.searchParams;

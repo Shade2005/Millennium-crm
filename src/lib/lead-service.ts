@@ -1,12 +1,14 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, lte } from "drizzle-orm";
 import { db } from "@/db";
-import { activities, campaigns, leads } from "@/db/schema";
+import { activities, advisors, campaigns, leads } from "@/db/schema";
 import {
   SERVICES,
   type LeadSource,
   type ServiceKey,
 } from "@/lib/domain";
 import { assignAdvisorForLead } from "@/lib/routing";
+
+export const AUTO_ASSIGN_DELAY_MS = 45 * 1000;
 
 export interface CreateLeadInput {
   fullName: string;
@@ -27,6 +29,73 @@ export interface CreateLeadInput {
   initialMessage?: string;
 }
 
+/**
+ * Processes any unassigned leads whose 45-second manual admin intercept window has elapsed,
+ * routing them automatically according to active routing rules.
+ */
+export async function processDueAutoAssignments(): Promise<number> {
+  const now = new Date();
+  const dueLeads = await db
+    .select({
+      id: leads.id,
+      service: leads.service,
+      language: leads.language,
+    })
+    .from(leads)
+    .where(
+      and(
+        isNull(leads.assignedAdvisorId),
+        isNotNull(leads.autoAssignAt),
+        lte(leads.autoAssignAt, now)
+      )
+    );
+
+  if (dueLeads.length === 0) return 0;
+
+  let assignedCount = 0;
+  for (const lead of dueLeads) {
+    const routedAdvisorId = await assignAdvisorForLead(
+      lead.service,
+      lead.language
+    );
+
+    const [updated] = await db
+      .update(leads)
+      .set({
+        assignedAdvisorId: routedAdvisorId,
+        autoAssignAt: null,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(leads.id, lead.id), isNull(leads.assignedAdvisorId)))
+      .returning({ id: leads.id, assignedAdvisorId: leads.assignedAdvisorId });
+
+    if (updated) {
+      assignedCount += 1;
+      let advisorName = "Unassigned";
+      if (routedAdvisorId !== null) {
+        const [adv] = await db
+          .select({ name: advisors.name })
+          .from(advisors)
+          .where(eq(advisors.id, routedAdvisorId))
+          .limit(1);
+        if (adv?.name) advisorName = adv.name;
+      }
+      await db.insert(activities).values({
+        leadId: lead.id,
+        advisorId: null,
+        type: "NOTE",
+        direction: "INTERNAL",
+        body:
+          routedAdvisorId !== null
+            ? `Auto-assigned to ${advisorName} via routing rules after 45s window.`
+            : "45s routing window elapsed (no active advisor matched rules).",
+      });
+    }
+  }
+
+  return assignedCount;
+}
+
 export async function createLeadWithDefaults(input: CreateLeadInput) {
   const serviceDef = SERVICES[input.service];
   const language = input.language?.trim() || "English";
@@ -39,10 +108,11 @@ export async function createLeadWithDefaults(input: CreateLeadInput) {
     .where(eq(campaigns.name, campaignName))
     .limit(1);
 
-  const assignedAdvisorId =
-    input.assignedAdvisorId !== undefined
-      ? input.assignedAdvisorId
-      : await assignAdvisorForLead(input.service, language);
+  // If no advisor was explicitly specified, hold unassigned for 45s so Admins can manually assign
+  const hasExplicitAdvisor = input.assignedAdvisorId !== undefined;
+  const assignedAdvisorId = hasExplicitAdvisor ? input.assignedAdvisorId : null;
+  const autoAssignAt =
+    !hasExplicitAdvisor ? new Date(Date.now() + AUTO_ASSIGN_DELAY_MS) : null;
 
   const stage = input.stage?.trim() || "New Lead";
   const dealValueAed =
@@ -69,6 +139,7 @@ export async function createLeadWithDefaults(input: CreateLeadInput) {
       corridor: input.corridor?.trim() || "UAE -> GBL",
       language,
       assignedAdvisorId,
+      autoAssignAt,
       dealValueAed,
       retainerPaidAed,
       notes: (input.notes || "").trim(),
@@ -84,7 +155,9 @@ export async function createLeadWithDefaults(input: CreateLeadInput) {
   // Log initial inbound activity
   const initialBody =
     input.initialMessage?.trim() ||
-    `Lead captured via ${input.source} (${campaignName}). Auto-routed for ${serviceDef.label}.`;
+    (autoAssignAt
+      ? `Lead captured via ${input.source} (${campaignName}). Pending manual admin assignment (auto-routes in 45s).`
+      : `Lead captured via ${input.source} (${campaignName}). Routed for ${serviceDef.label}.`);
 
   await db.insert(activities).values({
     leadId: created.id,

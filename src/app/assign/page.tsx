@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Search,
   GripVertical,
@@ -9,12 +9,15 @@ import {
   Shuffle,
   Check,
   Users,
+  Clock,
+  Trash2,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { SelectDropdown } from "@/components/SelectDropdown";
 import { LeadDetailDrawer } from "@/components/LeadDetailDrawer";
 import { TableRowsSkeleton } from "@/components/Skeletons";
 import { useToast } from "@/components/ToastProvider";
+import { useLiveClock } from "@/lib/useLiveSla";
 import {
   SERVICE_LIST,
   SERVICES,
@@ -34,6 +37,8 @@ function initials(name: string): string {
 
 export default function AssignLeadsPage() {
   const { toast } = useToast();
+  const nowMs = useLiveClock(1000);
+  const autoAssignRefreshRef = useRef<Set<number>>(new Set());
 
   const [leads, setLeads] = useState<LeadSummaryDTO[]>([]);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>([]);
@@ -80,6 +85,25 @@ export default function AssignLeadsPage() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  // Automatically trigger backend auto-assignment when any lead's 45s window hits 0s
+  useEffect(() => {
+    if (nowMs === 0) return;
+    const expiredIds = leads
+      .filter(
+        (l) =>
+          !l.assignedAdvisorId &&
+          l.autoAssignAt &&
+          new Date(l.autoAssignAt).getTime() <= nowMs &&
+          !autoAssignRefreshRef.current.has(l.id)
+      )
+      .map((l) => l.id);
+
+    if (expiredIds.length > 0) {
+      expiredIds.forEach((id) => autoAssignRefreshRef.current.add(id));
+      loadAll(true);
+    }
+  }, [leads, nowMs, loadAll]);
 
   const salesAdvisors = useMemo(
     () => advisors.filter((a) => a.role !== "admin" && a.active),
@@ -171,6 +195,7 @@ export default function AssignLeadsPage() {
           ? {
               ...l,
               assignedAdvisorId: targetAdvisorId,
+              autoAssignAt: null,
               advisor: advObj
                 ? {
                     id: advObj.id,
@@ -270,6 +295,78 @@ export default function AssignLeadsPage() {
     } finally {
       setBulkWorking(false);
     }
+  }
+
+  async function handleBulkDelete() {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    if (
+      !window.confirm(
+        `Permanently delete ${ids.length} selected lead(s)? This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+
+    setBulkWorking(true);
+    try {
+      const res = await fetch("/api/leads/bulk-delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leadIds: ids }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast({ message: data.error || "Failed to delete leads", tone: "danger" });
+        return;
+      }
+      toast({
+        message: `Deleted ${data.deletedCount} lead(s)`,
+        tone: "success",
+      });
+      setSelectedIds(new Set());
+      await loadAll(true);
+    } catch {
+      toast({ message: "Network error deleting leads", tone: "danger" });
+    } finally {
+      setBulkWorking(false);
+    }
+  }
+
+  function handleDeleteSingleLead(lead: LeadSummaryDTO) {
+    const deletedId = lead.id;
+    const deletedName = lead.fullName;
+    let cancelled = false;
+
+    setHiddenLeadIds((prev) => new Set(prev).add(deletedId));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(deletedId);
+      return next;
+    });
+
+    const timer = setTimeout(async () => {
+      if (cancelled) return;
+      await fetch(`/api/leads/${deletedId}`, { method: "DELETE" });
+      loadAll(true);
+    }, 5000);
+
+    toast({
+      message: `Deleted ${deletedName}`,
+      countdownText: (s) =>
+        `Will permanently delete in ${s} ${s === 1 ? "second" : "seconds"}.`,
+      durationMs: 5000,
+      onUndo: () => {
+        cancelled = true;
+        clearTimeout(timer);
+        setHiddenLeadIds((prev) => {
+          const next = new Set(prev);
+          next.delete(deletedId);
+          return next;
+        });
+        toast({ message: `Restored ${deletedName}`, tone: "success" });
+      },
+    });
   }
 
   async function persistLeadOrder(nextLeads: LeadSummaryDTO[]) {
@@ -526,6 +623,15 @@ export default function AssignLeadsPage() {
               )}
               <button
                 type="button"
+                disabled={bulkWorking}
+                onClick={handleBulkDelete}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--status-danger)]/30 bg-[var(--status-danger-bg)] px-3 py-1.5 text-[13px] font-medium text-[var(--status-danger)] hover:brightness-95 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} />
+                Delete selected
+              </button>
+              <button
+                type="button"
                 onClick={() => setSelectedIds(new Set())}
                 className="rounded-lg px-2.5 py-1.5 text-[13px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               >
@@ -568,6 +674,13 @@ export default function AssignLeadsPage() {
               {filteredLeads.map((l, idx) => {
                 const isChecked = selectedIds.has(l.id);
                 const isRowDropTarget = dragOverRowId === l.id && draggingLeadId !== l.id;
+                const autoAssignSecLeft =
+                  !l.assignedAdvisorId && l.autoAssignAt && nowMs > 0
+                    ? Math.max(
+                        0,
+                        Math.ceil((new Date(l.autoAssignAt).getTime() - nowMs) / 1000)
+                      )
+                    : null;
 
                 return (
                   <div
@@ -645,6 +758,14 @@ export default function AssignLeadsPage() {
                           <span className="rounded-md border border-[var(--border-hairline)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
                             {l.stage}
                           </span>
+                          {autoAssignSecLeft !== null && (
+                            <span className="tabular-nums inline-flex items-center gap-1 rounded-full bg-[var(--brand-blue-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--brand-blue)]">
+                              <Clock className="h-3 w-3" strokeWidth={1.75} />
+                              {autoAssignSecLeft > 0
+                                ? `Auto-assigns in ${autoAssignSecLeft}s`
+                                : "Auto-assigning..."}
+                            </span>
+                          )}
                         </div>
                         <div className="mt-0.5 truncate text-[12px] text-[var(--text-muted)]">
                           {l.phone} · {l.corridor} · {l.language} · {l.campaignName}
@@ -676,6 +797,15 @@ export default function AssignLeadsPage() {
                         className="rounded-lg border border-[var(--border-hairline)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-band)] hover:text-[var(--text-primary)]"
                       >
                         Open case
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSingleLead(l)}
+                        title={`Delete ${l.fullName}`}
+                        aria-label={`Delete ${l.fullName}`}
+                        className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger)]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} />
                       </button>
                     </div>
                   </div>

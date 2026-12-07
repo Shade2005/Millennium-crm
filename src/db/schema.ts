@@ -74,6 +74,7 @@ export const leads = pgTable("leads", {
   notes: text("notes").notNull().default(""),
   firstContactedAt: timestamp("first_contacted_at", { withTimezone: true }),
   nextFollowupAt: timestamp("next_followup_at", { withTimezone: true }),
+  autoAssignAt: timestamp("auto_assign_at", { withTimezone: true }),
   sortOrder: integer("sort_order").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),

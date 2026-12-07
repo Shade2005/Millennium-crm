@@ -40,7 +40,7 @@ export async function POST(req: NextRequest) {
 
     const updated = await db
       .update(leads)
-      .set({ assignedAdvisorId, updatedAt: new Date() })
+      .set({ assignedAdvisorId, autoAssignAt: null, updatedAt: new Date() })
       .where(inArray(leads.id, leadIds))
       .returning({ id: leads.id });
 

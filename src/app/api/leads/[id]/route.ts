@@ -131,9 +131,10 @@ export async function PATCH(
   if (data.whatsapp !== undefined) updates.whatsapp = data.whatsapp.trim();
   if (data.email !== undefined) updates.email = data.email.trim();
   if (data.stage !== undefined) updates.stage = data.stage;
-  // Only admins can reassign leads to another advisor
+  // Only admins can reassign leads to another advisor (also cancels any pending 45s auto-assign timer)
   if (isAdmin && data.assignedAdvisorId !== undefined) {
     updates.assignedAdvisorId = data.assignedAdvisorId;
+    updates.autoAssignAt = null;
   }
   if (data.dealValueAed !== undefined) updates.dealValueAed = data.dealValueAed;
   if (data.retainerPaidAed !== undefined) updates.retainerPaidAed = data.retainerPaidAed;
