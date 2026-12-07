@@ -7,13 +7,6 @@ import { CampaignTableSkeleton, KpiStripSkeleton } from "@/components/Skeletons"
 import { formatAed, SERVICE_LIST, SERVICES, type ServiceKey } from "@/lib/domain";
 import type { CampaignDTO } from "@/types/crm";
 
-const SAMPLE_META_ADS_CSV = `Reporting starts,Reporting ends,Campaign name,Results,Amount spent (AED),Impressions,Reach
-2026-10-31,2026-11-29,Student Visa WhatsApp Leads SL Oct 28,51,330.57,91068,66360
-2026-10-31,2026-11-29,Portugal Hiring Oct 30 Kerala,261,191.88,50610,28968
-2026-10-31,2026-11-29,Albania Hiring Oct 28 UAE,31,161.80,11127,6904
-2026-10-31,2026-11-29,Visit Visa From UAE Nov 26,3,84.11,1081,773
-2026-10-31,2026-11-29,MASS Company Formation Oct 28 IND,158,1332.92,127833,76006`;
-
 interface CampaignSummary {
   totalSpendAed: number;
   totalMetaResults: number;
@@ -159,15 +152,6 @@ export default function CampaignsPage() {
                   className="sr-only"
                 />
               </label>
-
-              <button
-                type="button"
-                disabled={importing}
-                onClick={() => processCsvText(SAMPLE_META_ADS_CSV)}
-                className="rounded-lg border border-[var(--border-strong)] px-3.5 py-2 text-[13px] font-medium hover:bg-[var(--bg-subtle)]"
-              >
-                Load sample Meta Ads CSV
-              </button>
             </div>
           </div>
 
