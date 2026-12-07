@@ -22,6 +22,8 @@ export interface CreateLeadInput {
   corridor?: string;
   language?: string;
   assignedAdvisorId?: number | null;
+  approvalStatus?: "APPROVED" | "PENDING_APPROVAL";
+  createdByAdvisorId?: number | null;
   dealValueAed?: number;
   retainerPaidAed?: number;
   notes?: string;
@@ -44,6 +46,7 @@ export async function processDueAutoAssignments(): Promise<number> {
     .from(leads)
     .where(
       and(
+        eq(leads.approvalStatus, "APPROVED"),
         isNull(leads.assignedAdvisorId),
         isNotNull(leads.autoAssignAt),
         lte(leads.autoAssignAt, now)
@@ -108,11 +111,14 @@ export async function createLeadWithDefaults(input: CreateLeadInput) {
     .where(eq(campaigns.name, campaignName))
     .limit(1);
 
-  // If no advisor was explicitly specified, hold unassigned for 45s so Admins can manually assign
+  const approvalStatus = input.approvalStatus ?? "APPROVED";
+  // If no advisor was explicitly specified (and lead is approved), hold unassigned for 45s so Admins can manually assign
   const hasExplicitAdvisor = input.assignedAdvisorId !== undefined;
   const assignedAdvisorId = hasExplicitAdvisor ? input.assignedAdvisorId : null;
   const autoAssignAt =
-    !hasExplicitAdvisor ? new Date(Date.now() + AUTO_ASSIGN_DELAY_MS) : null;
+    !hasExplicitAdvisor && approvalStatus === "APPROVED"
+      ? new Date(Date.now() + AUTO_ASSIGN_DELAY_MS)
+      : null;
 
   const stage = input.stage?.trim() || "New Lead";
   const dealValueAed =
@@ -140,6 +146,8 @@ export async function createLeadWithDefaults(input: CreateLeadInput) {
       language,
       assignedAdvisorId,
       autoAssignAt,
+      approvalStatus,
+      createdByAdvisorId: input.createdByAdvisorId ?? null,
       dealValueAed,
       retainerPaidAed,
       notes: (input.notes || "").trim(),

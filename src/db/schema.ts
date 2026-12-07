@@ -75,6 +75,13 @@ export const leads = pgTable("leads", {
   firstContactedAt: timestamp("first_contacted_at", { withTimezone: true }),
   nextFollowupAt: timestamp("next_followup_at", { withTimezone: true }),
   autoAssignAt: timestamp("auto_assign_at", { withTimezone: true }),
+  approvalStatus: text("approval_status")
+    .$type<"APPROVED" | "PENDING_APPROVAL">()
+    .notNull()
+    .default("APPROVED"),
+  createdByAdvisorId: integer("created_by_advisor_id").references(() => advisors.id, {
+    onDelete: "set null",
+  }),
   sortOrder: integer("sort_order").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),

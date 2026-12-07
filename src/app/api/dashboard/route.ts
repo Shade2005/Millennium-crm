@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { advisors, campaigns, leadDocuments, leads } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
@@ -21,11 +21,20 @@ export async function GET() {
 
   const [allLeads, allAdvisors, allCampaigns, allDocs] = await Promise.all([
     isAdmin
-      ? db.select().from(leads).orderBy(desc(leads.createdAt))
+      ? db
+          .select()
+          .from(leads)
+          .where(eq(leads.approvalStatus, "APPROVED"))
+          .orderBy(desc(leads.createdAt))
       : db
           .select()
           .from(leads)
-          .where(eq(leads.assignedAdvisorId, auth.advisor.id))
+          .where(
+            and(
+              eq(leads.approvalStatus, "APPROVED"),
+              eq(leads.assignedAdvisorId, auth.advisor.id)
+            )
+          )
           .orderBy(desc(leads.createdAt)),
     isAdmin ? db.select().from(advisors) : Promise.resolve([]),
     isAdmin ? db.select().from(campaigns) : Promise.resolve([]),
@@ -81,6 +90,9 @@ export async function GET() {
   const serviceBreakdown = SERVICE_LIST.map((srv) => {
     const srvLeads = allLeads.filter((l) => l.service === srv.key);
     const srvRevenue = srvLeads.reduce((s, l) => s + (l.retainerPaidAed || 0), 0);
+    const srvPending = srvLeads
+      .filter((l) => l.stage !== "Lost")
+      .reduce((s, l) => s + (l.dealValueAed || 0), 0);
     const srvSpend = isAdmin
       ? allCampaigns
           .filter((c) => c.service === srv.key)
@@ -93,6 +105,7 @@ export async function GET() {
       leadCount: srvLeads.length,
       paidCount: srvLeads.filter((l) => l.retainerPaidAed > 0).length,
       revenueAed: srvRevenue,
+      pendingAed: srvPending,
       spendAed: Math.round(srvSpend),
     };
   });

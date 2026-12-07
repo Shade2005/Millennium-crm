@@ -42,6 +42,7 @@ interface DashboardData {
     leadCount: number;
     paidCount: number;
     revenueAed: number;
+    pendingAed?: number;
     spendAed: number;
   }[];
   priorityQueue: {
@@ -277,7 +278,7 @@ export default function OverviewPage() {
                 <h2 className="text-[16px] font-semibold">
                   {isAdmin
                     ? "Retainer revenue vs Meta ad spend"
-                    : "Your retainer revenue by service"}
+                    : "Your collected vs pending by service"}
                 </h2>
                 {isAdmin && (
                   <Link
@@ -293,7 +294,10 @@ export default function OverviewPage() {
                 <RevenueChartSkeleton />
               ) : (
                 <div className="animate-fade-only">
-                  <RevenueSpendChart data={dashboard?.serviceBreakdown ?? []} />
+                  <RevenueSpendChart
+                    data={dashboard?.serviceBreakdown ?? []}
+                    showSpend={isAdmin}
+                  />
                 </div>
               )}
             </section>

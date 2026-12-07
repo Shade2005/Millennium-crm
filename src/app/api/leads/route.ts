@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { activities, advisors, leadDocuments, leads } from "@/db/schema";
@@ -63,11 +63,20 @@ export async function GET(req: NextRequest) {
   // Strict RBAC + parallel queries in 1 round-trip
   const [allLeads, allAdvisors, allDocs, allActivities] = await Promise.all([
     isAdmin
-      ? db.select().from(leads).orderBy(asc(leads.sortOrder), desc(leads.createdAt))
+      ? db
+          .select()
+          .from(leads)
+          .where(eq(leads.approvalStatus, "APPROVED"))
+          .orderBy(asc(leads.sortOrder), desc(leads.createdAt))
       : db
           .select()
           .from(leads)
-          .where(eq(leads.assignedAdvisorId, auth.advisor.id))
+          .where(
+            and(
+              eq(leads.approvalStatus, "APPROVED"),
+              eq(leads.assignedAdvisorId, auth.advisor.id)
+            )
+          )
           .orderBy(asc(leads.sortOrder), desc(leads.createdAt)),
     db
       .select({
@@ -213,14 +222,26 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Sales Advisors always own leads they manually create
-    const input =
-      auth.advisor.role === "admin"
-        ? parsed.data
-        : { ...parsed.data, assignedAdvisorId: auth.advisor.id };
+    // Leads added by Sales Advisors require Admin verification before appearing in CRM views
+    const isSalesSubmission = auth.advisor.role !== "admin";
+    const input = isSalesSubmission
+      ? {
+          ...parsed.data,
+          assignedAdvisorId: auth.advisor.id,
+          approvalStatus: "PENDING_APPROVAL" as const,
+          createdByAdvisorId: auth.advisor.id,
+        }
+      : {
+          ...parsed.data,
+          approvalStatus: "APPROVED" as const,
+          createdByAdvisorId: auth.advisor.id,
+        };
 
     const created = await createLeadWithDefaults(input);
-    return NextResponse.json({ lead: created }, { status: 201 });
+    return NextResponse.json(
+      { lead: created, pendingApproval: isSalesSubmission },
+      { status: 201 }
+    );
   } catch (error) {
     console.error("Create lead error:", error);
     return NextResponse.json({ error: "Failed to create lead." }, { status: 500 });

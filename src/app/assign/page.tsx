@@ -11,6 +11,8 @@ import {
   Users,
   Clock,
   Trash2,
+  ShieldCheck,
+  X,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { SelectDropdown } from "@/components/SelectDropdown";
@@ -35,13 +37,34 @@ function initials(name: string): string {
     .join("");
 }
 
+interface PendingLeadRow {
+  id: number;
+  fullName: string;
+  phone: string;
+  service: ServiceKey;
+  corridor: string;
+  language: string;
+  campaignName: string;
+  notes: string;
+  assignedAdvisorId: number | null;
+  createdAt: string;
+  submittedBy: {
+    id: number;
+    name: string;
+    title: string;
+    avatarColor: string;
+  } | null;
+}
+
 export default function AssignLeadsPage() {
   const { toast } = useToast();
   const nowMs = useLiveClock(1000);
   const autoAssignRefreshRef = useRef<Set<number>>(new Set());
 
   const [leads, setLeads] = useState<LeadSummaryDTO[]>([]);
+  const [pendingLeads, setPendingLeads] = useState<PendingLeadRow[]>([]);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>([]);
+  const [verifyingId, setVerifyingId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedLeadId, setSelectedLeadId] = useState<number | null>(null);
   const [hiddenLeadIds, setHiddenLeadIds] = useState<Set<number>>(new Set());
@@ -64,13 +87,19 @@ export default function AssignLeadsPage() {
   const loadAll = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const [lRes, aRes] = await Promise.all([
+      const [lRes, aRes, pRes] = await Promise.all([
         fetch("/api/leads"),
         fetch("/api/advisors"),
+        fetch("/api/leads/pending"),
       ]);
-      const [lJson, aJson] = await Promise.all([lRes.json(), aRes.json()]);
+      const [lJson, aJson, pJson] = await Promise.all([
+        lRes.json(),
+        aRes.json(),
+        pRes.ok ? pRes.json() : Promise.resolve({ pendingLeads: [] }),
+      ]);
       const advList: AdvisorDTO[] = aJson.advisors ?? [];
       setLeads(lJson.leads ?? []);
+      setPendingLeads(pJson.pendingLeads ?? []);
       setAdvisors(advList);
       setBulkAdvisorId((prev) => {
         if (prev) return prev;
@@ -81,6 +110,37 @@ export default function AssignLeadsPage() {
       if (!silent) setLoading(false);
     }
   }, []);
+
+  async function handlePendingDecision(
+    pending: PendingLeadRow,
+    action: "APPROVE" | "REJECT"
+  ) {
+    setVerifyingId(pending.id);
+    try {
+      const res = await fetch("/api/leads/pending", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leadId: pending.id, action }),
+      });
+      if (!res.ok) {
+        toast({ message: "Could not process verification", tone: "danger" });
+        return;
+      }
+      setPendingLeads((prev) => prev.filter((x) => x.id !== pending.id));
+      toast({
+        message:
+          action === "APPROVE"
+            ? `Approved ${pending.fullName} — now live in pipeline`
+            : `Rejected and removed ${pending.fullName}`,
+        tone: action === "APPROVE" ? "success" : "default",
+      });
+      await loadAll(true);
+    } catch {
+      toast({ message: "Network error verifying lead", tone: "danger" });
+    } finally {
+      setVerifyingId(null);
+    }
+  }
 
   useEffect(() => {
     loadAll();
@@ -444,6 +504,76 @@ export default function AssignLeadsPage() {
             <span>unassigned</span>
           </div>
         </div>
+
+        {/* Pending Admin Verification Queue (Sales Advisor submissions) */}
+        {pendingLeads.length > 0 && (
+          <section className="rounded-2xl border border-[var(--brand-blue)]/30 bg-[var(--brand-blue-soft)]/45 p-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <ShieldCheck
+                  className="h-5 w-5 text-[var(--brand-blue)]"
+                  strokeWidth={1.75}
+                />
+                <div>
+                  <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+                    Pending admin verification ({pendingLeads.length})
+                  </h2>
+                  <p className="text-[12px] text-[var(--text-secondary)]">
+                    Leads added by Sales Advisors stay hidden until an Admin approves them.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {pendingLeads.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 py-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[14px] font-medium text-[var(--text-primary)]">
+                        {p.fullName}
+                      </span>
+                      <span className="rounded-md bg-[var(--bg-band)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                        {SERVICES[p.service].shortLabel}
+                      </span>
+                      <span className="rounded-full bg-[var(--brand-blue-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--brand-blue)]">
+                        Submitted by {p.submittedBy?.name || "Sales Advisor"}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[12px] text-[var(--text-muted)]">
+                      {p.phone} · {p.corridor} · {p.language}
+                      {p.notes ? ` · ${p.notes}` : ""}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={verifyingId === p.id}
+                      onClick={() => handlePendingDecision(p, "APPROVE")}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand-blue)] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[var(--brand-blue-hover)] disabled:opacity-50"
+                    >
+                      <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      Verify & approve
+                    </button>
+                    <button
+                      type="button"
+                      disabled={verifyingId === p.id}
+                      onClick={() => handlePendingDecision(p, "REJECT")}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--status-danger)]/30 bg-[var(--status-danger-bg)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--status-danger)] hover:brightness-95 disabled:opacity-50"
+                    >
+                      <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Advisor Drop-Target Strip */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">

@@ -187,11 +187,20 @@ export function AddLeadModal({
         return;
       }
 
-      toast({
-        message: `Created ${fullName}`,
-        description: `${SERVICES[service].shortLabel} · ${corridor}`,
-        tone: "success",
-      });
+      if (data.pendingApproval) {
+        toast({
+          message: `Submitted ${fullName.trim()} for admin verification`,
+          description:
+            "This lead will appear in your pipeline once approved by an Admin.",
+          durationMs: 5500,
+        });
+      } else {
+        toast({
+          message: `Created ${fullName.trim()}`,
+          description: `${SERVICES[service].shortLabel} · ${corridor}`,
+          tone: "success",
+        });
+      }
 
       setFullName("");
       setPhone("");

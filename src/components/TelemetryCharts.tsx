@@ -222,16 +222,28 @@ interface ServiceBreakdownRow {
   leadCount: number;
   paidCount: number;
   revenueAed: number;
+  pendingAed?: number;
   spendAed: number;
 }
 
 /**
- * Clean single-accent horizontal comparison chart for Retainer Revenue vs Ad Spend.
+ * Horizontal comparison chart:
+ * - Admin view (`showSpend = true`): Retainer revenue vs Meta ad spend
+ * - Sales Advisor view (`showSpend = false`): Collected vs Pending / To be paid later (zero ad spend)
  */
-export function RevenueSpendChart({ data }: { data: ServiceBreakdownRow[] }) {
+export function RevenueSpendChart({
+  data,
+  showSpend = true,
+}: {
+  data: ServiceBreakdownRow[];
+  showSpend?: boolean;
+}) {
   const maxVal = Math.max(
     1000,
-    ...data.flatMap((d) => [d.revenueAed, d.spendAed])
+    ...data.flatMap((d) => [
+      d.revenueAed,
+      showSpend ? d.spendAed : d.pendingAed ?? 0,
+    ])
   );
 
   return (
@@ -240,11 +252,15 @@ export function RevenueSpendChart({ data }: { data: ServiceBreakdownRow[] }) {
         <div className="flex items-center gap-4">
           <span className="flex items-center gap-1.5 text-[var(--text-primary)]">
             <span className="h-2.5 w-2.5 rounded-xs bg-[var(--brand-blue)]" />
-            Retainer revenue
+            {showSpend ? "Retainer revenue" : "Collected"}
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs bg-[var(--brand-red)]" />
-            Meta ad spend
+            <span
+              className={`h-2.5 w-2.5 rounded-xs ${
+                showSpend ? "bg-[var(--brand-red)]" : "bg-[var(--border-strong)]"
+              }`}
+            />
+            {showSpend ? "Meta ad spend" : "Pending / To be paid later"}
           </span>
         </div>
         <span>Values in AED</span>
@@ -252,8 +268,9 @@ export function RevenueSpendChart({ data }: { data: ServiceBreakdownRow[] }) {
 
       <div className="space-y-3.5">
         {data.map((row) => {
+          const secondaryVal = showSpend ? row.spendAed : row.pendingAed ?? 0;
           const revPct = Math.max(2, (row.revenueAed / maxVal) * 100);
-          const spendPct = Math.max(2, (row.spendAed / maxVal) * 100);
+          const secPct = Math.max(2, (secondaryVal / maxVal) * 100);
 
           return (
             <div key={row.key} className="space-y-1.5">
@@ -279,12 +296,16 @@ export function RevenueSpendChart({ data }: { data: ServiceBreakdownRow[] }) {
                 <div className="flex items-center gap-2">
                   <div className="h-1.5 flex-1 overflow-hidden rounded-sm bg-[var(--bg-subtle)]">
                     <div
-                      className="h-full rounded-sm bg-[var(--brand-red)]/85 transition-[width] duration-300"
-                      style={{ width: `${spendPct}%` }}
+                      className={`h-full rounded-sm transition-[width] duration-300 ${
+                        showSpend
+                          ? "bg-[var(--brand-red)]/85"
+                          : "bg-[var(--text-muted)]/60"
+                      }`}
+                      style={{ width: `${secPct}%` }}
                     />
                   </div>
                   <span className="w-20 text-right text-[12px] text-[var(--text-muted)] tabular-nums">
-                    {formatAed(row.spendAed)}
+                    {formatAed(secondaryVal)}
                   </span>
                 </div>
               </div>
