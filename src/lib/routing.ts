@@ -67,10 +67,9 @@ export async function assignAdvisorForLead(
     if (row.advisorId) countMap.set(row.advisorId, row.count);
   }
 
-  const eligible = activeAdvisors.filter(
-    (a) => a.role !== "admin" && a.services.includes(service)
-  );
-  const pool = eligible.length > 0 ? eligible : activeAdvisors;
+  const salesOnly = activeAdvisors.filter((a) => a.role !== "admin");
+  const eligible = salesOnly.filter((a) => a.services.includes(service));
+  const pool = eligible.length > 0 ? eligible : salesOnly;
   if (pool.length === 0) return null;
 
   pool.sort((a, b) => (countMap.get(a.id) ?? 0) - (countMap.get(b.id) ?? 0));

@@ -107,8 +107,13 @@ export default function SettingsPage() {
       setRules(rJson.rules ?? []);
       const advs: AdvisorDTO[] = aJson.advisors ?? [];
       setAdvisors(advs);
+      const salesOnly = advs.filter(
+        (a) => a.role !== "admin" && a.active !== false
+      );
       setRuleAdvisorId((prev) =>
-        prev && advs.some((a) => a.id === prev) ? prev : advs[0]?.id ?? 0
+        prev && salesOnly.some((a) => a.id === prev)
+          ? prev
+          : salesOnly[0]?.id ?? 0
       );
     } finally {
       if (!silent) setLoading(false);
@@ -518,7 +523,7 @@ export default function SettingsPage() {
                 ariaLabel="Routing rule advisor"
                 size="md"
                 options={advisors
-                  .filter((a) => a.active !== false)
+                  .filter((a) => a.role !== "admin" && a.active !== false)
                   .map((a) => ({
                     value: String(a.id),
                     label: a.name,

@@ -584,11 +584,13 @@ function PipelineContent() {
                 align="right"
                 options={[
                   { value: "ALL", label: "All advisors" },
-                  ...advisors.map((a) => ({
-                    value: String(a.id),
-                    label: a.name,
-                    dotColor: a.avatarColor,
-                  })),
+                  ...advisors
+                    .filter((a) => a.role !== "admin" && a.active !== false)
+                    .map((a) => ({
+                      value: String(a.id),
+                      label: a.name,
+                      dotColor: a.avatarColor,
+                    })),
                 ]}
               />
             )}
@@ -1015,11 +1017,13 @@ function PipelineContent() {
                             }}
                             options={[
                               { value: "", label: "Unassigned" },
-                              ...advisors.map((a) => ({
-                                value: String(a.id),
-                                label: a.name,
-                                dotColor: a.avatarColor,
-                              })),
+                              ...advisors
+                                .filter((a) => a.role !== "admin" && a.active !== false)
+                                .map((a) => ({
+                                  value: String(a.id),
+                                  label: a.name,
+                                  dotColor: a.avatarColor,
+                                })),
                             ]}
                           />
                         ) : (

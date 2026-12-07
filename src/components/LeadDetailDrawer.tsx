@@ -956,11 +956,13 @@ export function LeadDetailDrawer({
                         }}
                         options={[
                           { value: "", label: "Unassigned" },
-                          ...advisors.map((a) => ({
-                            value: String(a.id),
-                            label: a.name,
-                            dotColor: a.avatarColor,
-                          })),
+                          ...advisors
+                            .filter((a) => a.role !== "admin" && a.active !== false)
+                            .map((a) => ({
+                              value: String(a.id),
+                              label: a.name,
+                              dotColor: a.avatarColor,
+                            })),
                         ]}
                       />
                     ) : (
