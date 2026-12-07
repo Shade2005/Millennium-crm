@@ -1,0 +1,710 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Search,
+  GripVertical,
+  ArrowUp,
+  ArrowDown,
+  Shuffle,
+  Check,
+  Users,
+} from "lucide-react";
+import { AppShell } from "@/components/AppShell";
+import { SelectDropdown } from "@/components/SelectDropdown";
+import { LeadDetailDrawer } from "@/components/LeadDetailDrawer";
+import { TableRowsSkeleton } from "@/components/Skeletons";
+import { useToast } from "@/components/ToastProvider";
+import {
+  SERVICE_LIST,
+  SERVICES,
+  UNIFIED_STAGES,
+  type ServiceKey,
+} from "@/lib/domain";
+import type { AdvisorDTO, LeadSummaryDTO } from "@/types/crm";
+
+function initials(name: string): string {
+  return name
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || "")
+    .join("");
+}
+
+export default function AssignLeadsPage() {
+  const { toast } = useToast();
+
+  const [leads, setLeads] = useState<LeadSummaryDTO[]>([]);
+  const [advisors, setAdvisors] = useState<AdvisorDTO[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedLeadId, setSelectedLeadId] = useState<number | null>(null);
+  const [hiddenLeadIds, setHiddenLeadIds] = useState<Set<number>>(new Set());
+
+  // Filters
+  const [advisorFilter, setAdvisorFilter] = useState<string>("ALL");
+  const [serviceFilter, setServiceFilter] = useState<ServiceKey | "ALL">("ALL");
+  const [stageFilter, setStageFilter] = useState<string>("ALL");
+  const [search, setSearch] = useState("");
+
+  // Bulk selection & drag state
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [bulkAdvisorId, setBulkAdvisorId] = useState<string>("");
+  const [bulkWorking, setBulkWorking] = useState(false);
+
+  const [draggingLeadId, setDraggingLeadId] = useState<number | null>(null);
+  const [dragOverAdvisorKey, setDragOverAdvisorKey] = useState<string | null>(null);
+  const [dragOverRowId, setDragOverRowId] = useState<number | null>(null);
+
+  const loadAll = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const [lRes, aRes] = await Promise.all([
+        fetch("/api/leads"),
+        fetch("/api/advisors"),
+      ]);
+      const [lJson, aJson] = await Promise.all([lRes.json(), aRes.json()]);
+      const advList: AdvisorDTO[] = aJson.advisors ?? [];
+      setLeads(lJson.leads ?? []);
+      setAdvisors(advList);
+      setBulkAdvisorId((prev) => {
+        if (prev) return prev;
+        const firstSales = advList.find((a) => a.role !== "admin" && a.active);
+        return firstSales ? String(firstSales.id) : "";
+      });
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  const salesAdvisors = useMemo(
+    () => advisors.filter((a) => a.role !== "admin" && a.active),
+    [advisors]
+  );
+
+  const visibleLeads = useMemo(
+    () => leads.filter((l) => !hiddenLeadIds.has(l.id)),
+    [leads, hiddenLeadIds]
+  );
+
+  const advisorCounts = useMemo(() => {
+    let unassigned = 0;
+    const byId = new Map<number, number>();
+    for (const l of visibleLeads) {
+      if (!l.assignedAdvisorId) {
+        unassigned += 1;
+      } else {
+        byId.set(l.assignedAdvisorId, (byId.get(l.assignedAdvisorId) ?? 0) + 1);
+      }
+    }
+    return { unassigned, byId };
+  }, [visibleLeads]);
+
+  const filteredLeads = useMemo(() => {
+    return visibleLeads.filter((l) => {
+      if (advisorFilter === "UNASSIGNED" && l.assignedAdvisorId !== null) {
+        return false;
+      }
+      if (
+        advisorFilter !== "ALL" &&
+        advisorFilter !== "UNASSIGNED" &&
+        String(l.assignedAdvisorId) !== advisorFilter
+      ) {
+        return false;
+      }
+      if (serviceFilter !== "ALL" && l.service !== serviceFilter) return false;
+      if (stageFilter !== "ALL" && l.stage !== stageFilter) return false;
+      if (search.trim()) {
+        const q = search.toLowerCase();
+        const hay =
+          `${l.fullName} ${l.phone} ${l.corridor} ${l.campaignName} ${l.language}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [visibleLeads, advisorFilter, serviceFilter, stageFilter, search]);
+
+  const allFilteredSelected =
+    filteredLeads.length > 0 &&
+    filteredLeads.every((l) => selectedIds.has(l.id));
+
+  function toggleSelectAll() {
+    if (allFilteredSelected) {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const l of filteredLeads) next.delete(l.id);
+        return next;
+      });
+    } else {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const l of filteredLeads) next.add(l.id);
+        return next;
+      });
+    }
+  }
+
+  function toggleRow(id: number) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function assignSingleLead(leadId: number, targetAdvisorId: number | null) {
+    const targetLead = leads.find((l) => l.id === leadId);
+    if (!targetLead || targetLead.assignedAdvisorId === targetAdvisorId) return;
+
+    const prevLeads = leads;
+    const advObj = advisors.find((a) => a.id === targetAdvisorId) ?? null;
+    const targetName = advObj?.name || "Unassigned";
+
+    setLeads((cur) =>
+      cur.map((l) =>
+        l.id === leadId
+          ? {
+              ...l,
+              assignedAdvisorId: targetAdvisorId,
+              advisor: advObj
+                ? {
+                    id: advObj.id,
+                    name: advObj.name,
+                    title: advObj.title,
+                    avatarColor: advObj.avatarColor,
+                  }
+                : null,
+            }
+          : l
+      )
+    );
+
+    try {
+      const res = await fetch(`/api/leads/${leadId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ assignedAdvisorId: targetAdvisorId }),
+      });
+      if (!res.ok) {
+        setLeads(prevLeads);
+        toast({ message: "Could not reassign lead", tone: "danger" });
+        return;
+      }
+      toast({
+        message: `${targetLead.fullName} → ${targetName}`,
+        tone: "success",
+      });
+    } catch {
+      setLeads(prevLeads);
+      toast({ message: "Network error assigning lead", tone: "danger" });
+    }
+  }
+
+  async function handleBulkAssign() {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    const targetId = bulkAdvisorId ? Number(bulkAdvisorId) : null;
+    setBulkWorking(true);
+    try {
+      const res = await fetch("/api/leads/bulk-assign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leadIds: ids, assignedAdvisorId: targetId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast({ message: data.error || "Bulk assign failed", tone: "danger" });
+        return;
+      }
+      toast({
+        message: `Assigned ${data.updatedCount} lead(s) to ${data.advisorName}`,
+        tone: "success",
+      });
+      setSelectedIds(new Set());
+      await loadAll(true);
+    } finally {
+      setBulkWorking(false);
+    }
+  }
+
+  async function handleEvenDistribute() {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0 || salesAdvisors.length === 0) return;
+    setBulkWorking(true);
+    try {
+      // Group selected IDs round-robin across active sales advisors
+      const buckets = new Map<number, number[]>();
+      ids.forEach((id, idx) => {
+        const adv = salesAdvisors[idx % salesAdvisors.length];
+        const list = buckets.get(adv.id) ?? [];
+        list.push(id);
+        buckets.set(adv.id, list);
+      });
+
+      await Promise.all(
+        Array.from(buckets.entries()).map(([advId, bucketIds]) =>
+          fetch("/api/leads/bulk-assign", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              leadIds: bucketIds,
+              assignedAdvisorId: advId,
+            }),
+          })
+        )
+      );
+
+      toast({
+        message: `Distributed ${ids.length} lead(s) evenly across ${salesAdvisors.length} advisor(s)`,
+        tone: "success",
+      });
+      setSelectedIds(new Set());
+      await loadAll(true);
+    } catch {
+      toast({ message: "Could not distribute leads", tone: "danger" });
+    } finally {
+      setBulkWorking(false);
+    }
+  }
+
+  async function persistLeadOrder(nextLeads: LeadSummaryDTO[]) {
+    setLeads(nextLeads);
+    try {
+      const res = await fetch("/api/leads/reorder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderedLeadIds: nextLeads.map((l) => l.id),
+        }),
+      });
+      if (!res.ok) {
+        toast({ message: "Could not save queue order", tone: "danger" });
+      }
+    } catch {
+      toast({ message: "Network error saving order", tone: "danger" });
+    }
+  }
+
+  function handleDropOnRow(targetLeadId: number) {
+    if (draggingLeadId === null || draggingLeadId === targetLeadId) return;
+    const fromIdx = leads.findIndex((l) => l.id === draggingLeadId);
+    const toIdx = leads.findIndex((l) => l.id === targetLeadId);
+    if (fromIdx < 0 || toIdx < 0) return;
+
+    const copy = [...leads];
+    const [moved] = copy.splice(fromIdx, 1);
+    copy.splice(toIdx, 0, moved);
+    persistLeadOrder(copy);
+  }
+
+  function nudgeLead(leadId: number, direction: "up" | "down") {
+    const visibleIdx = filteredLeads.findIndex((l) => l.id === leadId);
+    if (visibleIdx < 0) return;
+    const swapVisibleIdx = direction === "up" ? visibleIdx - 1 : visibleIdx + 1;
+    if (swapVisibleIdx < 0 || swapVisibleIdx >= filteredLeads.length) return;
+
+    const neighborId = filteredLeads[swapVisibleIdx].id;
+    const idxA = leads.findIndex((l) => l.id === leadId);
+    const idxB = leads.findIndex((l) => l.id === neighborId);
+    if (idxA < 0 || idxB < 0) return;
+
+    const copy = [...leads];
+    [copy[idxA], copy[idxB]] = [copy[idxB], copy[idxA]];
+    persistLeadOrder(copy);
+  }
+
+  return (
+    <AppShell
+      requireAdminPage
+      onSelectLead={(id) => setSelectedLeadId(id)}
+    >
+      <div className="mx-auto w-full max-w-[1400px] space-y-5 px-6 py-6">
+        {/* Page Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-[24px] font-semibold tracking-[-0.02em]">
+              Assign & arrange leads
+            </h1>
+            <p className="text-[13px] text-[var(--text-muted)]">
+              Drag leads onto an advisor card to assign, bulk-distribute, or drag rows to re-order queue priority
+            </p>
+          </div>
+          <div className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-band)] px-3 py-1.5 text-[13px] text-[var(--text-secondary)]">
+            <Users className="h-4 w-4 text-[var(--brand-blue)]" strokeWidth={1.6} />
+            <span className="tabular-nums font-medium text-[var(--text-primary)]">
+              {visibleLeads.length}
+            </span>
+            <span>total leads</span>
+            <span>·</span>
+            <span className="tabular-nums font-medium text-[var(--brand-red)]">
+              {advisorCounts.unassigned}
+            </span>
+            <span>unassigned</span>
+          </div>
+        </div>
+
+        {/* Advisor Drop-Target Strip */}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <button
+            type="button"
+            onClick={() => setAdvisorFilter("ALL")}
+            className={`rounded-xl border p-3.5 text-left transition-all duration-150 ${
+              advisorFilter === "ALL"
+                ? "border-[var(--brand-blue)] bg-[var(--brand-blue-soft)] text-[var(--brand-blue)]"
+                : "border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
+            }`}
+          >
+            <div className="text-[12px] font-medium opacity-80">All leads</div>
+            <div className="tabular-nums mt-1 text-[22px] font-semibold">
+              {visibleLeads.length}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAdvisorFilter("UNASSIGNED")}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOverAdvisorKey("UNASSIGNED");
+            }}
+            onDragLeave={() => setDragOverAdvisorKey(null)}
+            onDrop={() => {
+              setDragOverAdvisorKey(null);
+              if (draggingLeadId !== null) {
+                assignSingleLead(draggingLeadId, null);
+                setDraggingLeadId(null);
+              }
+            }}
+            className={`rounded-xl border p-3.5 text-left transition-all duration-150 ${
+              dragOverAdvisorKey === "UNASSIGNED"
+                ? "border-dashed border-[var(--brand-blue)] bg-[var(--brand-blue-soft)] ring-2 ring-[var(--brand-blue)]/25"
+                : advisorFilter === "UNASSIGNED"
+                ? "border-[var(--brand-blue)] bg-[var(--brand-blue-soft)] text-[var(--brand-blue)]"
+                : "border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
+            }`}
+          >
+            <div className="text-[12px] font-medium opacity-80">Unassigned</div>
+            <div className="tabular-nums mt-1 text-[22px] font-semibold">
+              {advisorCounts.unassigned}
+            </div>
+          </button>
+
+          {salesAdvisors.map((adv) => {
+            const key = String(adv.id);
+            const active = advisorFilter === key;
+            const isDropTarget = dragOverAdvisorKey === key;
+            const count = advisorCounts.byId.get(adv.id) ?? 0;
+
+            return (
+              <button
+                key={adv.id}
+                type="button"
+                onClick={() => setAdvisorFilter(active ? "ALL" : key)}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOverAdvisorKey(key);
+                }}
+                onDragLeave={() => setDragOverAdvisorKey(null)}
+                onDrop={() => {
+                  setDragOverAdvisorKey(null);
+                  if (draggingLeadId !== null) {
+                    assignSingleLead(draggingLeadId, adv.id);
+                    setDraggingLeadId(null);
+                  }
+                }}
+                className={`rounded-xl border p-3.5 text-left transition-all duration-150 ${
+                  isDropTarget
+                    ? "border-dashed border-[var(--brand-blue)] bg-[var(--brand-blue-soft)] ring-2 ring-[var(--brand-blue)]/25"
+                    : active
+                    ? "border-[var(--brand-blue)] bg-[var(--brand-blue-soft)] text-[var(--brand-blue)]"
+                    : "border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <span
+                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-medium text-white"
+                    style={{ backgroundColor: adv.avatarColor }}
+                  >
+                    {initials(adv.name)}
+                  </span>
+                  <span className="truncate text-[13px] font-medium">
+                    {adv.name}
+                  </span>
+                </div>
+                <div className="tabular-nums mt-1.5 text-[22px] font-semibold">
+                  {count}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Filter & Bulk Action Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-band)] px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]"
+                strokeWidth={1.5}
+              />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search leads..."
+                aria-label="Search leads"
+                className="h-9 w-[220px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] pl-9 pr-3 text-[13px] outline-none focus:border-[var(--brand-blue)]"
+              />
+            </div>
+
+            <SelectDropdown
+              value={serviceFilter}
+              onChange={(val) => setServiceFilter(val as ServiceKey | "ALL")}
+              ariaLabel="Filter by service"
+              size="md"
+              options={[
+                { value: "ALL", label: "All services" },
+                ...SERVICE_LIST.map((s) => ({ value: s.key, label: s.label })),
+              ]}
+            />
+
+            <SelectDropdown
+              value={stageFilter}
+              onChange={setStageFilter}
+              ariaLabel="Filter by stage"
+              size="md"
+              options={[
+                { value: "ALL", label: "All stages" },
+                ...UNIFIED_STAGES.map((st) => ({ value: st, label: st })),
+              ]}
+            />
+          </div>
+
+          {selectedIds.size > 0 && (
+            <div className="animate-fade-in flex flex-wrap items-center gap-2">
+              <span className="tabular-nums rounded-lg bg-[var(--bg-obsidian)] px-2.5 py-1 text-[12px] font-medium text-white">
+                {selectedIds.size} selected
+              </span>
+              <SelectDropdown
+                value={bulkAdvisorId}
+                onChange={setBulkAdvisorId}
+                ariaLabel="Target advisor for bulk assign"
+                size="md"
+                options={[
+                  { value: "", label: "Unassigned" },
+                  ...salesAdvisors.map((a) => ({
+                    value: String(a.id),
+                    label: a.name,
+                    dotColor: a.avatarColor,
+                  })),
+                ]}
+              />
+              <button
+                type="button"
+                disabled={bulkWorking}
+                onClick={handleBulkAssign}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand-blue)] px-3 py-1.5 text-[13px] font-medium text-white hover:bg-[var(--brand-blue-hover)] disabled:opacity-50"
+              >
+                <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
+                Assign selected
+              </button>
+              {salesAdvisors.length > 1 && (
+                <button
+                  type="button"
+                  disabled={bulkWorking}
+                  onClick={handleEvenDistribute}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                >
+                  <Shuffle className="h-3.5 w-3.5" strokeWidth={1.6} />
+                  Distribute evenly
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                className="rounded-lg px-2.5 py-1.5 text-[13px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                Clear
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Lead Queue List */}
+        <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
+          <div className="flex items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2.5 text-[12px] font-medium text-[var(--text-muted)]">
+            <div className="flex items-center gap-3">
+              <input
+                type="checkbox"
+                checked={allFilteredSelected}
+                onChange={toggleSelectAll}
+                aria-label="Select all visible leads"
+                className="h-4 w-4 rounded border-[var(--border-strong)] accent-[var(--brand-blue)]"
+              />
+              <span>Drag handle to re-order priority or drop onto an advisor card above</span>
+            </div>
+            <span className="tabular-nums">{filteredLeads.length} leads shown</span>
+          </div>
+
+          {loading ? (
+            <div className="p-4">
+              <table className="w-full">
+                <tbody>
+                  <TableRowsSkeleton rows={7} cols={5} />
+                </tbody>
+              </table>
+            </div>
+          ) : filteredLeads.length === 0 ? (
+            <div className="px-6 py-12 text-center text-[14px] text-[var(--text-muted)]">
+              No leads match the current filters.
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--border-hairline)]">
+              {filteredLeads.map((l, idx) => {
+                const isChecked = selectedIds.has(l.id);
+                const isRowDropTarget = dragOverRowId === l.id && draggingLeadId !== l.id;
+
+                return (
+                  <div
+                    key={l.id}
+                    draggable
+                    onDragStart={() => setDraggingLeadId(l.id)}
+                    onDragEnd={() => {
+                      setDraggingLeadId(null);
+                      setDragOverAdvisorKey(null);
+                      setDragOverRowId(null);
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDragOverRowId(l.id);
+                    }}
+                    onDragLeave={() => setDragOverRowId(null)}
+                    onDrop={() => {
+                      setDragOverRowId(null);
+                      handleDropOnRow(l.id);
+                      setDraggingLeadId(null);
+                    }}
+                    className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors ${
+                      isRowDropTarget
+                        ? "border-t-2 border-t-[var(--brand-blue)] bg-[var(--brand-blue-soft)]/50"
+                        : isChecked
+                        ? "bg-[var(--brand-blue-soft)]/40"
+                        : "hover:bg-[var(--bg-subtle)]"
+                    }`}
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => toggleRow(l.id)}
+                        aria-label={`Select ${l.fullName}`}
+                        className="h-4 w-4 shrink-0 rounded border-[var(--border-strong)] accent-[var(--brand-blue)]"
+                      />
+                      <span
+                        title="Drag to re-arrange or drop onto an advisor card"
+                        className="cursor-grab text-[var(--text-muted)] hover:text-[var(--text-primary)] active:cursor-grabbing"
+                      >
+                        <GripVertical className="h-4 w-4" strokeWidth={1.6} />
+                      </span>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => nudgeLead(l.id, "up")}
+                          title="Move up"
+                          aria-label={`Move ${l.fullName} up`}
+                          className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-band)] hover:text-[var(--text-primary)] disabled:opacity-25"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.6} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === filteredLeads.length - 1}
+                          onClick={() => nudgeLead(l.id, "down")}
+                          title="Move down"
+                          aria-label={`Move ${l.fullName} down`}
+                          className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-band)] hover:text-[var(--text-primary)] disabled:opacity-25"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.6} />
+                        </button>
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-[14px] font-medium text-[var(--text-primary)]">
+                            {l.fullName}
+                          </span>
+                          <span className="rounded-md bg-[var(--bg-band)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                            {SERVICES[l.service].shortLabel}
+                          </span>
+                          <span className="rounded-md border border-[var(--border-hairline)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                            {l.stage}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 truncate text-[12px] text-[var(--text-muted)]">
+                          {l.phone} · {l.corridor} · {l.language} · {l.campaignName}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      <SelectDropdown
+                        value={l.assignedAdvisorId ? String(l.assignedAdvisorId) : ""}
+                        ariaLabel={`Assign advisor for ${l.fullName}`}
+                        size="sm"
+                        align="right"
+                        onChange={(val) =>
+                          assignSingleLead(l.id, val ? Number(val) : null)
+                        }
+                        options={[
+                          { value: "", label: "Unassigned" },
+                          ...salesAdvisors.map((a) => ({
+                            value: String(a.id),
+                            label: a.name,
+                            dotColor: a.avatarColor,
+                          })),
+                        ]}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setSelectedLeadId(l.id)}
+                        className="rounded-lg border border-[var(--border-hairline)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-band)] hover:text-[var(--text-primary)]"
+                      >
+                        Open case
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <LeadDetailDrawer
+        leadId={selectedLeadId}
+        advisors={advisors}
+        isAdmin
+        leadIds={filteredLeads.map((l) => l.id)}
+        onNavigateLead={(id) => setSelectedLeadId(id)}
+        onOptimisticDelete={(id) =>
+          setHiddenLeadIds((prev) => new Set(prev).add(id))
+        }
+        onCancelDelete={(id) =>
+          setHiddenLeadIds((prev) => {
+            const next = new Set(prev);
+            next.delete(id);
+            return next;
+          })
+        }
+        onClose={() => setSelectedLeadId(null)}
+        onUpdated={() => loadAll(true)}
+      />
+    </AppShell>
+  );
+}

@@ -305,6 +305,12 @@ dialog.modal-dialog[open] {
     border-radius: 12px;
     padding: 12px 16px;
     background: var(--bg-canvas);
+    transition: background-color 150ms ease-out, border-color 150ms ease-out;
+  }
+
+  .table-wrapper tbody tr:hover {
+    background: var(--bg-subtle);
+    border-color: var(--border-strong);
   }
 
   .table-wrapper tbody th {
@@ -312,8 +318,14 @@ dialog.modal-dialog[open] {
     padding: 0 0 8px 0;
     margin-bottom: 8px;
     border-bottom: 1px solid var(--border-hairline);
+    background: transparent;
     font-size: 14px;
     font-weight: 600;
+  }
+
+  .table-wrapper tbody tr:hover th,
+  .table-wrapper tbody tr:hover td {
+    background: transparent;
   }
 
   .table-wrapper tbody td {

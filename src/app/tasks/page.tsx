@@ -11,12 +11,12 @@ import {
   getLiveSlaState,
   useLiveClock,
 } from "@/lib/useLiveSla";
-import { buildWhatsAppUrl, SERVICES } from "@/lib/domain";
+import { buildWhatsAppUrl, isClosedStage, SERVICES } from "@/lib/domain";
 import type { AdvisorDTO, LeadSummaryDTO } from "@/types/crm";
 
 export default function TasksPage() {
   const { toast } = useToast();
-  const nowMs = useLiveClock(15000);
+  const nowMs = useLiveClock(1000);
 
   const [leads, setLeads] = useState<LeadSummaryDTO[]>([]);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>([]);
@@ -127,7 +127,7 @@ export default function TasksPage() {
   }, [nowMs]);
 
   const untouched = useMemo(
-    () => visibleLeads.filter((l) => !l.firstContactedAt && l.stage !== "Lost"),
+    () => visibleLeads.filter((l) => !l.firstContactedAt && !isClosedStage(l.stage)),
     [visibleLeads]
   );
   const overdueFollowups = useMemo(
@@ -136,7 +136,7 @@ export default function TasksPage() {
         (l) =>
           nowMs > 0 &&
           l.firstContactedAt &&
-          l.stage !== "Lost" &&
+          !isClosedStage(l.stage) &&
           l.nextFollowupAt &&
           new Date(l.nextFollowupAt).getTime() < nowMs
       ),
@@ -148,7 +148,7 @@ export default function TasksPage() {
         (l) =>
           nowMs > 0 &&
           l.firstContactedAt &&
-          l.stage !== "Lost" &&
+          !isClosedStage(l.stage) &&
           l.nextFollowupAt &&
           new Date(l.nextFollowupAt).getTime() >= nowMs &&
           new Date(l.nextFollowupAt).getTime() <= todayEndMs

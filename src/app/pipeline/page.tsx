@@ -30,6 +30,7 @@ import { SelectDropdown } from "@/components/SelectDropdown";
 import { getLiveSlaState, useLiveClock } from "@/lib/useLiveSla";
 import {
   formatAed,
+  isClosedStage,
   isRetainerOrLater,
   mapStageToUnified,
   SERVICE_LIST,
@@ -116,7 +117,7 @@ interface StageGatePrompt {
 function PipelineContent() {
   const searchParams = useSearchParams();
   const { toast } = useToast();
-  const nowMs = useLiveClock(15000);
+  const nowMs = useLiveClock(1000);
 
   const initialService =
     (searchParams.get("service") as ServiceKey | "ALL" | null) || "ALL";
@@ -289,7 +290,7 @@ function PipelineContent() {
       if (advisorId !== "ALL" && String(l.assignedAdvisorId) !== advisorId) {
         return false;
       }
-      if (quickFilter === "UNTOUCHED" && (l.firstContactedAt || l.stage === "Lost")) {
+      if (quickFilter === "UNTOUCHED" && (l.firstContactedAt || isClosedStage(l.stage))) {
         return false;
       }
       if (quickFilter === "MISSING_DOCS" && l.docSummary.missing === 0) {
@@ -440,14 +441,12 @@ function PipelineContent() {
 
     // Stage-gate checks
     if (!skipGate) {
-      if (concreteStage === "Retainer Paid" && lead.retainerPaidAed === 0) {
+      if (isRetainerOrLater(lead.service, concreteStage) && lead.retainerPaidAed <= 0) {
         setStageGate({
           lead,
           targetStage: concreteStage,
           kind: "RETAINER",
-          retainerInput: String(
-            lead.dealValueAed || SERVICES[lead.service].defaultDealAed
-          ),
+          retainerInput: "",
         });
         return;
       }
@@ -471,13 +470,13 @@ function PipelineContent() {
   }
 
   const untouchedCount = visibleLeads.filter(
-    (l) => !l.firstContactedAt && l.stage !== "Lost"
+    (l) => !l.firstContactedAt && !isClosedStage(l.stage)
   ).length;
   const overdueCount = visibleLeads.filter(
     (l) =>
       nowMs > 0 &&
       l.firstContactedAt &&
-      l.stage !== "Lost" &&
+      !isClosedStage(l.stage) &&
       l.nextFollowupAt &&
       new Date(l.nextFollowupAt).getTime() < nowMs
   ).length;
@@ -783,7 +782,7 @@ function PipelineContent() {
                       <th className="py-2.5 px-3 font-medium">Corridor</th>
                       <th className="py-2.5 px-3 font-medium">Advisor</th>
                       <th className="py-2.5 px-3 font-medium">Docs</th>
-                      <th className="py-2.5 pl-3 text-right font-medium">Value</th>
+                      <th className="py-2.5 pl-3 text-right font-medium">Collected</th>
                     </tr>
                   </thead>
                   <TableRowsSkeleton rows={7} cols={7} hasSelectCols />
@@ -1031,10 +1030,10 @@ function PipelineContent() {
                         {l.docSummary.verified}/{l.docSummary.total}
                       </td>
                       <td
-                        data-label="Value"
+                        data-label="Collected"
                         className="tabular-nums py-3 pl-3 text-right font-medium"
                       >
-                        {formatAed(l.retainerPaidAed || l.dealValueAed)}
+                        {formatAed(l.retainerPaidAed)}
                       </td>
                     </tr>
                   ))}
@@ -1082,13 +1081,14 @@ function PipelineContent() {
                   htmlFor="stage-gate-retainer"
                   className="mb-1 block text-[12px] font-medium text-[var(--text-secondary)]"
                 >
-                  Retainer collected (AED)
+                  Collected (AED)
                 </label>
                 <input
                   id="stage-gate-retainer"
                   type="number"
-                  min={0}
+                  min={1}
                   autoFocus
+                  placeholder="Enter amount collected in AED"
                   value={stageGate.retainerInput}
                   onChange={(e) =>
                     setStageGate((prev) =>
@@ -1110,11 +1110,16 @@ function PipelineContent() {
               </button>
               <button
                 type="button"
+                disabled={
+                  stageGate.kind === "RETAINER" &&
+                  !(Number(stageGate.retainerInput) > 0)
+                }
                 onClick={() => {
                   const gate = stageGate;
-                  setStageGate(null);
                   if (gate.kind === "RETAINER") {
-                    const amount = Math.max(0, Number(gate.retainerInput) || 0);
+                    const amount = Number(gate.retainerInput) || 0;
+                    if (amount <= 0) return;
+                    setStageGate(null);
                     commitLeadPatch(
                       gate.lead,
                       { stage: gate.targetStage, retainerPaidAed: amount },
@@ -1125,10 +1130,11 @@ function PipelineContent() {
                       }
                     );
                   } else {
+                    setStageGate(null);
                     moveLeadToStage(gate.lead, gate.targetStage, true);
                   }
                 }}
-                className="rounded-lg bg-[var(--bg-obsidian)] px-3.5 py-1.5 text-[13px] font-medium text-white hover:opacity-90"
+                className="rounded-lg bg-[var(--bg-obsidian)] px-3.5 py-1.5 text-[13px] font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {stageGate.kind === "RETAINER" ? "Save & move" : "Move anyway"}
               </button>

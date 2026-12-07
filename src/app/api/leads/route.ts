@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { activities, advisors, leadDocuments, leads } from "@/db/schema";
@@ -58,12 +58,12 @@ export async function GET(req: NextRequest) {
   // Strict RBAC + parallel queries in 1 round-trip
   const [allLeads, allAdvisors, allDocs, allActivities] = await Promise.all([
     isAdmin
-      ? db.select().from(leads).orderBy(desc(leads.createdAt))
+      ? db.select().from(leads).orderBy(asc(leads.sortOrder), desc(leads.createdAt))
       : db
           .select()
           .from(leads)
           .where(eq(leads.assignedAdvisorId, auth.advisor.id))
-          .orderBy(desc(leads.createdAt)),
+          .orderBy(asc(leads.sortOrder), desc(leads.createdAt)),
     db
       .select({
         id: advisors.id,

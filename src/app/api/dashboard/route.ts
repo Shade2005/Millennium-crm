@@ -3,7 +3,12 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { advisors, campaigns, leadDocuments, leads } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
-import { isRetainerOrLater, SERVICE_LIST, type ServiceKey } from "@/lib/domain";
+import {
+  isClosedStage,
+  isRetainerOrLater,
+  SERVICE_LIST,
+  type ServiceKey,
+} from "@/lib/domain";
 
 export async function GET() {
   const auth = await requireAuth();
@@ -98,7 +103,7 @@ export async function GET() {
   }
 
   const priorityQueue = allLeads
-    .filter((l) => l.stage !== "Lost")
+    .filter((l) => !isClosedStage(l.stage))
     .map((l) => {
       const ageMins = Math.floor((now - new Date(l.createdAt).getTime()) / 60000);
       const isUntouched = !l.firstContactedAt;

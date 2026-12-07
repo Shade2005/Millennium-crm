@@ -17,6 +17,7 @@ import {
   Plane,
   ArrowRight,
   CornerDownLeft,
+  ArrowLeftRight,
 } from "lucide-react";
 import { SERVICES, type ServiceKey } from "@/lib/domain";
 import type { LeadSummaryDTO } from "@/types/crm";
@@ -208,6 +209,17 @@ export function CommandPalette({
               run: () => {
                 onClose();
                 router.push("/campaigns");
+              },
+            },
+            {
+              id: "nav-assign",
+              group: "Navigation" as const,
+              title: "Assign & arrange leads",
+              subtitle: "Manually assign advisors and reorder queue",
+              icon: ArrowLeftRight,
+              run: () => {
+                onClose();
+                router.push("/assign");
               },
             },
             {

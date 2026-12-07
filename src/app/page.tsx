@@ -14,7 +14,13 @@ import {
   RevenueChartSkeleton,
   TableRowsSkeleton,
 } from "@/components/Skeletons";
-import { formatAed, SERVICE_LIST, SERVICES, type ServiceKey } from "@/lib/domain";
+import {
+  formatAed,
+  isClosedStage,
+  SERVICE_LIST,
+  SERVICES,
+  type ServiceKey,
+} from "@/lib/domain";
 import { useLiveClock } from "@/lib/useLiveSla";
 import type { AdvisorDTO, LeadSummaryDTO } from "@/types/crm";
 
@@ -128,13 +134,13 @@ export default function OverviewPage() {
   );
 
   const untouchedCount = visibleLeads.filter(
-    (l) => !l.firstContactedAt && l.stage !== "Lost"
+    (l) => !l.firstContactedAt && !isClosedStage(l.stage)
   ).length;
   const overdueCount = visibleLeads.filter(
     (l) =>
       nowMs > 0 &&
       l.firstContactedAt &&
-      l.stage !== "Lost" &&
+      !isClosedStage(l.stage) &&
       l.nextFollowupAt &&
       new Date(l.nextFollowupAt).getTime() < nowMs
   ).length;
@@ -205,7 +211,7 @@ export default function OverviewPage() {
                 {formatAed(dashboard?.kpis.retainersCollectedAed ?? 0)}
               </div>
               <div className="mt-1 text-[13px] text-[var(--text-muted)] tabular-nums">
-                {formatAed(dashboard?.kpis.totalPipelineValueAed ?? 0)} open pipeline value
+                {formatAed(dashboard?.kpis.totalPipelineValueAed ?? 0)} pending / to be paid later
               </div>
             </div>
 
@@ -223,11 +229,50 @@ export default function OverviewPage() {
           </div>
         )}
 
-        {/* 2-Column Main Grid */}
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-          {/* Left 8 cols: Revenue vs Spend + Active Cases Table */}
-          <div className="space-y-6 xl:col-span-8">
-            <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5">
+        {/* 3-Column Bento Grid: Advisor Performance (left) | Revenue vs Spend (center, dominant) | Priority + Active Cases (right) */}
+        <div
+          className={`grid grid-cols-1 gap-6 ${
+            isAdmin
+              ? "xl:grid-cols-[minmax(220px,2.8fr)_minmax(0,5.6fr)_minmax(270px,3.6fr)]"
+              : "xl:grid-cols-[minmax(0,8fr)_minmax(300px,4fr)]"
+          }`}
+        >
+          {/* Left (Admin only): Advisor Performance */}
+          {isAdmin && (
+            <div className="min-w-0">
+              <section className="h-full rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5">
+                <h2 className="mb-4 text-[16px] font-semibold">Advisor performance</h2>
+                {loading ? (
+                  <LeaderboardSkeleton rows={4} />
+                ) : (
+                  <div className="animate-fade-only space-y-3">
+                    {(dashboard?.leaderboard ?? []).map((adv) => (
+                      <div
+                        key={adv.id}
+                        className="flex items-center justify-between gap-3 border-b border-[var(--border-hairline)] pb-3 last:border-0 last:pb-0"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-[14px] font-medium text-[var(--text-primary)]">
+                            {adv.name}
+                          </div>
+                          <div className="text-[12px] text-[var(--text-muted)] tabular-nums">
+                            {adv.leadCount} cases · {adv.avgResponseMins}m avg first response
+                          </div>
+                        </div>
+                        <div className="tabular-nums shrink-0 text-[14px] font-semibold text-[var(--text-primary)]">
+                          {formatAed(adv.closedAed)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
+          {/* Center (dominant): Retainer Revenue vs Meta Ad Spend */}
+          <div className="min-w-0">
+            <section className="h-full rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5">
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="text-[16px] font-semibold">
                   {isAdmin
@@ -252,120 +297,10 @@ export default function OverviewPage() {
                 </div>
               )}
             </section>
-
-            {/* Active Cases Responsive Table */}
-            <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                <h2 id="overview-cases-title" className="text-[16px] font-semibold">
-                  Active cases
-                </h2>
-                <div className="flex flex-wrap gap-1 rounded-lg bg-[var(--bg-subtle)] p-1">
-                  <button
-                    type="button"
-                    onClick={() => setTableService("ALL")}
-                    className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition-all duration-150 ${
-                      tableService === "ALL"
-                        ? "bg-[var(--bg-obsidian)] text-white shadow-xs"
-                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    All
-                  </button>
-                  {SERVICE_LIST.map((srv) => (
-                    <button
-                      key={srv.key}
-                      type="button"
-                      onClick={() => setTableService(srv.key)}
-                      className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition-all duration-150 ${
-                        tableService === srv.key
-                          ? "bg-[var(--bg-obsidian)] text-white shadow-xs"
-                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                      }`}
-                    >
-                      {srv.shortLabel}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div
-                tabIndex={0}
-                role="region"
-                aria-labelledby="overview-cases-title"
-                className="table-wrapper"
-              >
-                <table>
-                  <thead>
-                    <tr className="border-b border-[var(--border-hairline)] text-[13px] text-[var(--text-muted)]">
-                      <th className="py-2.5 pr-4 font-medium">Client</th>
-                      <th className="py-2.5 px-3 font-medium">Service</th>
-                      <th className="py-2.5 px-3 font-medium">Corridor</th>
-                      <th className="py-2.5 px-3 font-medium">Stage</th>
-                      <th className="py-2.5 px-3 font-medium">Advisor</th>
-                      <th className="py-2.5 pl-3 text-right font-medium">Value</th>
-                    </tr>
-                  </thead>
-                  {loading ? (
-                    <TableRowsSkeleton rows={6} cols={6} />
-                  ) : (
-                    <tbody
-                      key={tableService}
-                      className="animate-fade-in divide-y divide-[var(--border-hairline)] text-[13px]"
-                    >
-                      {filteredTableLeads.map((l) => (
-                        <tr
-                          key={l.id}
-                          onClick={() => selectLead(l.id)}
-                          className="cursor-pointer transition-[background-color] duration-150"
-                        >
-                          <th className="py-3 pr-4">
-                            <div className="font-medium text-[var(--text-primary)]">
-                              {l.fullName}
-                            </div>
-                            <div className="text-[12px] font-normal text-[var(--text-muted)]">
-                              {l.campaignName}
-                            </div>
-                          </th>
-                          <td
-                            data-label="Service"
-                            className="py-3 px-3 text-[var(--text-secondary)]"
-                          >
-                            {SERVICES[l.service].shortLabel}
-                          </td>
-                          <td
-                            data-label="Corridor"
-                            className="py-3 px-3 text-[var(--text-secondary)]"
-                          >
-                            {l.corridor}
-                          </td>
-                          <td data-label="Stage" className="py-3 px-3">
-                            <span className="font-medium text-[var(--text-primary)]">
-                              {l.stage}
-                            </span>
-                          </td>
-                          <td
-                            data-label="Advisor"
-                            className="py-3 px-3 text-[var(--text-secondary)]"
-                          >
-                            {l.advisor?.name || "Unassigned"}
-                          </td>
-                          <td
-                            data-label="Value"
-                            className="tabular-nums py-3 pl-3 text-right font-medium text-[var(--text-primary)]"
-                          >
-                            {formatAed(l.retainerPaidAed || l.dealValueAed)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  )}
-                </table>
-              </div>
-            </section>
           </div>
 
-          {/* Right 4 cols: Priority Follow-ups + Advisor Leaderboard */}
-          <div className="space-y-6 xl:col-span-4">
+          {/* Right: Priority Follow-ups (top) + Active Cases (bottom) */}
+          <div className="min-w-0 space-y-6">
             <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5">
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="text-[16px] font-semibold">Priority follow-ups</h2>
@@ -423,35 +358,115 @@ export default function OverviewPage() {
               )}
             </section>
 
-            {isAdmin && (
-              <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5">
-                <h2 className="mb-4 text-[16px] font-semibold">Advisor performance</h2>
-                {loading ? (
-                  <LeaderboardSkeleton rows={4} />
-                ) : (
-                <div className="animate-fade-only space-y-3">
-                  {(dashboard?.leaderboard ?? []).map((adv) => (
-                    <div
-                      key={adv.id}
-                      className="flex items-center justify-between gap-3 border-b border-[var(--border-hairline)] pb-3 last:border-0 last:pb-0"
+            {/* Active Cases Responsive Table */}
+            <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <h2 id="overview-cases-title" className="text-[16px] font-semibold">
+                  Active cases
+                </h2>
+                <div className="flex flex-wrap gap-1 rounded-lg bg-[var(--bg-subtle)] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setTableService("ALL")}
+                    className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition-all duration-150 ${
+                      tableService === "ALL"
+                        ? "bg-[var(--bg-obsidian)] text-white shadow-xs"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    All
+                  </button>
+                  {SERVICE_LIST.map((srv) => (
+                    <button
+                      key={srv.key}
+                      type="button"
+                      onClick={() => setTableService(srv.key)}
+                      className={`rounded-md px-2.5 py-1 text-[13px] font-medium transition-all duration-150 ${
+                        tableService === srv.key
+                          ? "bg-[var(--bg-obsidian)] text-white shadow-xs"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
                     >
-                      <div className="min-w-0">
-                        <div className="truncate text-[14px] font-medium text-[var(--text-primary)]">
-                          {adv.name}
-                        </div>
-                        <div className="text-[12px] text-[var(--text-muted)] tabular-nums">
-                          {adv.leadCount} cases · {adv.avgResponseMins}m avg first response
-                        </div>
-                      </div>
-                      <div className="tabular-nums shrink-0 text-[14px] font-semibold text-[var(--text-primary)]">
-                        {formatAed(adv.closedAed)}
-                      </div>
-                    </div>
+                      {srv.shortLabel}
+                    </button>
                   ))}
                 </div>
-                )}
-              </section>
-            )}
+              </div>
+
+              <div
+                tabIndex={0}
+                role="region"
+                aria-labelledby="overview-cases-title"
+                className="table-wrapper"
+              >
+                <table>
+                  <thead>
+                    <tr className="border-b border-[var(--border-hairline)] text-[13px] text-[var(--text-muted)]">
+                      <th className="py-2.5 pr-4 font-medium">Client</th>
+                      <th className="py-2.5 px-3 font-medium">Service</th>
+                      <th className="py-2.5 px-3 font-medium">Corridor</th>
+                      <th className="py-2.5 px-3 font-medium">Stage</th>
+                      <th className="py-2.5 px-3 font-medium">Advisor</th>
+                      <th className="py-2.5 pl-3 text-right font-medium">Collected</th>
+                    </tr>
+                  </thead>
+                  {loading ? (
+                    <TableRowsSkeleton rows={6} cols={6} />
+                  ) : (
+                    <tbody
+                      key={tableService}
+                      className="animate-fade-in divide-y divide-[var(--border-hairline)] text-[13px]"
+                    >
+                      {filteredTableLeads.map((l) => (
+                        <tr
+                          key={l.id}
+                          onClick={() => selectLead(l.id)}
+                          className="cursor-pointer transition-[background-color] duration-150"
+                        >
+                          <th className="py-3 pr-4">
+                            <div className="font-medium text-[var(--text-primary)]">
+                              {l.fullName}
+                            </div>
+                            <div className="text-[12px] font-normal text-[var(--text-muted)]">
+                              {l.campaignName}
+                            </div>
+                          </th>
+                          <td
+                            data-label="Service"
+                            className="py-3 px-3 text-[var(--text-secondary)]"
+                          >
+                            {SERVICES[l.service].shortLabel}
+                          </td>
+                          <td
+                            data-label="Corridor"
+                            className="py-3 px-3 text-[var(--text-secondary)]"
+                          >
+                            {l.corridor}
+                          </td>
+                          <td data-label="Stage" className="py-3 px-3">
+                            <span className="font-medium text-[var(--text-primary)]">
+                              {l.stage}
+                            </span>
+                          </td>
+                          <td
+                            data-label="Advisor"
+                            className="py-3 px-3 text-[var(--text-secondary)]"
+                          >
+                            {l.advisor?.name || "Unassigned"}
+                          </td>
+                          <td
+                            data-label="Collected"
+                            className="tabular-nums py-3 pl-3 text-right font-medium text-[var(--text-primary)]"
+                          >
+                            {formatAed(l.retainerPaidAed)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  )}
+                </table>
+              </div>
+            </section>
           </div>
         </div>
       </div>

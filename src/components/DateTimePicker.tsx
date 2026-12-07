@@ -11,6 +11,7 @@ interface DateTimePickerProps {
   placeholder?: string;
   size?: "sm" | "md";
   ariaLabel?: string;
+  disabled?: boolean;
   className?: string;
 }
 
@@ -71,6 +72,7 @@ export function DateTimePicker({
   placeholder,
   size = "md",
   ariaLabel,
+  disabled = false,
   className = "",
 }: DateTimePickerProps) {
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -278,13 +280,18 @@ export function DateTimePicker({
       <button
         ref={triggerRef}
         type="button"
+        disabled={disabled}
         aria-label={ariaLabel || (mode === "datetime" ? "Select date and time" : "Select date")}
         aria-expanded={open}
         onClick={(e) => {
           e.stopPropagation();
-          setOpen((prev) => !prev);
+          if (!disabled) setOpen((prev) => !prev);
         }}
-        className={`inline-flex items-center justify-between gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-left transition-colors hover:border-[var(--brand-blue)]/50 focus-visible:border-[var(--brand-blue)] focus-visible:outline-none ${
+        className={`inline-flex items-center justify-between gap-2 rounded-lg border text-left transition-colors focus-visible:outline-none ${
+          disabled
+            ? "cursor-not-allowed border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-muted)] opacity-60"
+            : "border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:border-[var(--brand-blue)]/50 focus-visible:border-[var(--brand-blue)]"
+        } ${
           size === "sm" ? "h-7 px-2 text-[12px]" : "h-9 w-full px-2.5 text-[13px]"
         } ${className}`}
       >
@@ -307,7 +314,7 @@ export function DateTimePicker({
               (mode === "datetime" ? "Schedule follow-up..." : "Set expiry date")}
           </span>
         </span>
-        {displayLabel && (
+        {displayLabel && !disabled && (
           <span
             role="button"
             tabIndex={-1}

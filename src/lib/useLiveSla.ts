@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { isClosedStage } from "@/lib/domain";
 
 const SLA_LIMIT_MS = 15 * 60 * 1000;
 const SLA_WARN_MS = 10 * 60 * 1000;
@@ -15,9 +16,9 @@ export interface LiveSlaState {
 
 /**
  * Shared live clock for 15-minute SLA countdowns/escalation badges.
- * Ticks every 15s (low overhead, responsive enough for minute/second SLA urgency).
+ * Ticks every 1s so active second-by-second SLA countdowns stay smooth.
  */
-export function useLiveClock(intervalMs = 15000): number {
+export function useLiveClock(intervalMs = 1000): number {
   const [nowMs, setNowMs] = useState<number>(0);
 
   useEffect(() => {
@@ -48,7 +49,7 @@ export function getLiveSlaState(
   nowMs: number,
   stage?: string
 ): LiveSlaState {
-  if (nowMs === 0 || firstContactedAt || stage === "Lost") {
+  if (nowMs === 0 || firstContactedAt || isClosedStage(stage)) {
     return {
       active: false,
       breached: false,

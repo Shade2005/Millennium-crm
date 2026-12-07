@@ -48,7 +48,7 @@ export async function createLeadWithDefaults(input: CreateLeadInput) {
   const dealValueAed =
     typeof input.dealValueAed === "number" && input.dealValueAed > 0
       ? input.dealValueAed
-      : serviceDef.defaultDealAed;
+      : 0;
   const retainerPaidAed =
     typeof input.retainerPaidAed === "number" ? input.retainerPaidAed : 0;
 

@@ -168,6 +168,10 @@ export function mapStageToUnified(stage: string): (typeof UNIFIED_STAGES)[number
   return "Approved / Closed";
 }
 
+export function isClosedStage(stage?: string | null): boolean {
+  return stage === "Approved / Closed" || stage === "Lost";
+}
+
 export function isRetainerOrLater(service: ServiceKey, stage: string): boolean {
   return SERVICES[service].closedWonStages.includes(stage);
 }

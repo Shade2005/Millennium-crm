@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { activities, advisors, leadDocuments, leads } from "@/db/schema";
 import { requireAdmin, requireAuth } from "@/lib/auth";
+import { isClosedStage, isRetainerOrLater } from "@/lib/domain";
 
 const patchLeadSchema = z.object({
   fullName: z.string().min(2).optional(),
@@ -141,6 +142,28 @@ export async function PATCH(
   if (data.language !== undefined) updates.language = data.language;
   if (data.nextFollowupAt !== undefined) {
     updates.nextFollowupAt = data.nextFollowupAt ? new Date(data.nextFollowupAt) : null;
+  }
+
+  const effectiveStage = data.stage ?? existing.stage;
+  const effectiveRetainer =
+    data.retainerPaidAed !== undefined ? data.retainerPaidAed : existing.retainerPaidAed;
+
+  if (
+    data.stage !== undefined &&
+    isRetainerOrLater(existing.service, data.stage) &&
+    effectiveRetainer <= 0
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "Enter Retainer collected (AED) before moving to Retainer Paid or later stages.",
+      },
+      { status: 400 }
+    );
+  }
+
+  if (isClosedStage(effectiveStage)) {
+    updates.nextFollowupAt = null;
   }
   if (data.firstContactedAt !== undefined) {
     updates.firstContactedAt = data.firstContactedAt

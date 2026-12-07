@@ -22,11 +22,14 @@ import {
   Mail,
   Users,
   CalendarClock,
+  AlertTriangle,
 } from "lucide-react";
 import {
   buildWhatsAppUrl,
   fillTemplate,
   formatAed,
+  isClosedStage,
+  isRetainerOrLater,
   LANGUAGES,
   QUICK_REPLY_TEMPLATES,
   SERVICES,
@@ -145,7 +148,7 @@ export function LeadDetailDrawer({
   const open = leadId !== null;
   useDialogLightDismiss(dialogRef, open, onClose);
   const { toast } = useToast();
-  const nowMs = useLiveClock(15000);
+  const nowMs = useLiveClock(1000);
 
   const [lead, setLead] = useState<LeadSummaryDTO | null>(null);
   const [documents, setDocuments] = useState<LeadDocumentDTO[]>([]);
@@ -164,6 +167,10 @@ export function LeadDetailDrawer({
   const [addingDoc, setAddingDoc] = useState(false);
   const [editingDocId, setEditingDocId] = useState<number | null>(null);
   const [editingDocLabel, setEditingDocLabel] = useState("");
+  const [stageGate, setStageGate] = useState<{
+    targetStage: string;
+    retainerInput: string;
+  } | null>(null);
   const [saving, setSaving] = useState(false);
 
   // Inline contact editor state
@@ -197,6 +204,7 @@ export function LeadDetailDrawer({
       setEditingContact(false);
       setShowAddDocForm(false);
       setEditingDocId(null);
+      setStageGate(null);
       setNewDocLabel("");
       setNewDocExpiry("");
       setTimelineFilter("ALL");
@@ -261,7 +269,12 @@ export function LeadDetailDrawer({
 
     // Optimistic local state update
     const nextLead: LeadSummaryDTO = { ...lead };
-    if (typeof updates.stage === "string") nextLead.stage = updates.stage;
+    if (typeof updates.stage === "string") {
+      nextLead.stage = updates.stage;
+      if (isClosedStage(updates.stage)) {
+        nextLead.nextFollowupAt = null;
+      }
+    }
     if (typeof updates.phone === "string") {
       nextLead.phone = updates.phone;
       nextLead.whatsapp = updates.phone;
@@ -892,6 +905,16 @@ export function LeadDetailDrawer({
                       size="md"
                       fullWidth
                       onChange={(nextStage) => {
+                        if (
+                          isRetainerOrLater(lead.service, nextStage) &&
+                          lead.retainerPaidAed <= 0
+                        ) {
+                          setStageGate({
+                            targetStage: nextStage,
+                            retainerInput: "",
+                          });
+                          return;
+                        }
                         const prevStage = lead.stage;
                         patchLead(
                           { stage: nextStage },
@@ -949,20 +972,21 @@ export function LeadDetailDrawer({
 
                   <div>
                     <label className="mb-1 block text-[12px] text-[var(--text-muted)]">
-                      Deal value (AED)
+                      Collected (AED)
                     </label>
                     <input
-                      key={`deal-${lead.id}-${lead.dealValueAed}`}
+                      key={`ret-${lead.id}-${lead.retainerPaidAed}`}
                       type="number"
-                      defaultValue={lead.dealValueAed}
+                      min={0}
+                      defaultValue={lead.retainerPaidAed}
                       onBlur={(e) => {
-                        const val = Number(e.target.value);
-                        if (!Number.isNaN(val) && val !== lead.dealValueAed) {
+                        const val = Math.max(0, Number(e.target.value) || 0);
+                        if (val !== lead.retainerPaidAed) {
                           patchLead(
-                            { dealValueAed: val },
+                            { retainerPaidAed: val },
                             {
-                              toastMessage: `Deal value set to ${formatAed(val)}`,
-                              undoPayload: { dealValueAed: lead.dealValueAed },
+                              toastMessage: `Collected updated to ${formatAed(val)}`,
+                              undoPayload: { retainerPaidAed: lead.retainerPaidAed },
                             }
                           );
                         }
@@ -973,20 +997,21 @@ export function LeadDetailDrawer({
 
                   <div>
                     <label className="mb-1 block text-[12px] text-[var(--text-muted)]">
-                      Retainer collected (AED)
+                      Pending / To be paid later (AED)
                     </label>
                     <input
-                      key={`ret-${lead.id}-${lead.retainerPaidAed}`}
+                      key={`deal-${lead.id}-${lead.dealValueAed}`}
                       type="number"
-                      defaultValue={lead.retainerPaidAed}
+                      min={0}
+                      defaultValue={lead.dealValueAed}
                       onBlur={(e) => {
-                        const val = Number(e.target.value);
-                        if (!Number.isNaN(val) && val !== lead.retainerPaidAed) {
+                        const val = Math.max(0, Number(e.target.value) || 0);
+                        if (val !== lead.dealValueAed) {
                           patchLead(
-                            { retainerPaidAed: val },
+                            { dealValueAed: val },
                             {
-                              toastMessage: `Retainer updated to ${formatAed(val)}`,
-                              undoPayload: { retainerPaidAed: lead.retainerPaidAed },
+                              toastMessage: `Pending balance set to ${formatAed(val)}`,
+                              undoPayload: { dealValueAed: lead.dealValueAed },
                             }
                           );
                         }
@@ -1001,9 +1026,14 @@ export function LeadDetailDrawer({
                     </label>
                     <DateTimePicker
                       mode="datetime"
-                      value={lead.nextFollowupAt || null}
+                      disabled={isClosedStage(lead.stage)}
+                      value={isClosedStage(lead.stage) ? null : lead.nextFollowupAt || null}
                       ariaLabel="Next follow-up date and time"
-                      placeholder="Schedule next follow-up..."
+                      placeholder={
+                        isClosedStage(lead.stage)
+                          ? `Follow-ups paused (${lead.stage})`
+                          : "Schedule next follow-up..."
+                      }
                       onChange={(iso) => {
                         const prev = lead.nextFollowupAt;
                         patchLead(
@@ -1017,6 +1047,11 @@ export function LeadDetailDrawer({
                         );
                       }}
                     />
+                    {isClosedStage(lead.stage) && (
+                      <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                        Follow-ups are terminated in {lead.stage}. Move this case to another stage to schedule again.
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -1516,8 +1551,8 @@ export function LeadDetailDrawer({
 
           <div className="flex items-center justify-between border-t border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-6 py-3 text-[12px] text-[var(--text-muted)] tabular-nums">
             <span>
-              Case #{lead.id} · Value {formatAed(lead.dealValueAed)} · Collected{" "}
-              {formatAed(lead.retainerPaidAed)}
+              Case #{lead.id} · Collected {formatAed(lead.retainerPaidAed)} · Pending{" "}
+              {formatAed(lead.dealValueAed)}
             </span>
             {isAdmin && (
               <button
@@ -1529,6 +1564,93 @@ export function LeadDetailDrawer({
               </button>
             )}
           </div>
+
+          {stageGate && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Retainer required"
+              className="animate-fade-only fixed inset-0 z-[220] flex items-center justify-center bg-black/40 px-4 backdrop-blur-[2px]"
+              onMouseDown={(e) => {
+                if (e.target === e.currentTarget) setStageGate(null);
+              }}
+            >
+              <div className="animate-modal-in w-full max-w-[400px] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-5 shadow-2xl">
+                <div className="flex items-start gap-3">
+                  <AlertTriangle
+                    className="mt-0.5 h-5 w-5 shrink-0 text-[var(--status-warn)]"
+                    strokeWidth={1.75}
+                  />
+                  <div>
+                    <h3 className="text-[16px] font-semibold text-[var(--text-primary)]">
+                      Record collected amount for {lead.fullName}
+                    </h3>
+                    <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
+                      You must enter an amount in <strong>Collected (AED)</strong> before moving to &ldquo;{stageGate.targetStage}&rdquo;.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-4">
+                  <label
+                    htmlFor="drawer-stage-gate-retainer"
+                    className="mb-1 block text-[12px] font-medium text-[var(--text-secondary)]"
+                  >
+                    Collected (AED)
+                  </label>
+                  <input
+                    id="drawer-stage-gate-retainer"
+                    type="number"
+                    min={1}
+                    autoFocus
+                    placeholder="Enter amount collected in AED"
+                    value={stageGate.retainerInput}
+                    onChange={(e) =>
+                      setStageGate((prev) =>
+                        prev ? { ...prev, retainerInput: e.target.value } : null
+                      )
+                    }
+                    className="tabular-nums w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-[14px] outline-none focus:border-[var(--bg-obsidian)]"
+                  />
+                </div>
+
+                <div className="mt-5 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setStageGate(null)}
+                    className="rounded-lg border border-[var(--border-strong)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!(Number(stageGate.retainerInput) > 0)}
+                    onClick={() => {
+                      const amount = Number(stageGate.retainerInput) || 0;
+                      if (amount <= 0) return;
+                      const targetStage = stageGate.targetStage;
+                      const prevStage = lead.stage;
+                      const prevRetainer = lead.retainerPaidAed;
+                      setStageGate(null);
+                      patchLead(
+                        { stage: targetStage, retainerPaidAed: amount },
+                        {
+                          toastMessage: `Moved to ${targetStage} (${formatAed(amount)})`,
+                          undoPayload: {
+                            stage: prevStage,
+                            retainerPaidAed: prevRetainer,
+                          },
+                        }
+                      );
+                    }}
+                    className="rounded-lg bg-[var(--bg-obsidian)] px-3.5 py-1.5 text-[13px] font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    Save & move
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </dialog>

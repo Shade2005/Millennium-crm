@@ -17,6 +17,8 @@ import {
   X,
   LogOut,
   Search,
+  ChevronDown,
+  ArrowLeftRight,
 } from "lucide-react";
 import { CommandPalette } from "@/components/CommandPalette";
 import { AppShellSkeleton } from "@/components/Skeletons";
@@ -45,6 +47,7 @@ const PRIMARY_NAV = [
     adminOnly: false,
   },
   { href: "/campaigns", label: "Campaigns", icon: BarChart3, adminOnly: true },
+  { href: "/assign", label: "Assign leads", icon: ArrowLeftRight, adminOnly: true },
   { href: "/settings", label: "Settings", icon: Settings, adminOnly: true },
 ];
 
@@ -67,6 +70,7 @@ function initials(name: string): string {
 let cachedUser: AdvisorDTO | null = null;
 let cachedAdvisors: AdvisorDTO[] = [];
 let cachedFollowupsBadge = 0;
+let cachedTeamCollapsed = false;
 
 export function AppShell({
   children,
@@ -83,9 +87,31 @@ export function AppShell({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [pendingHref, setPendingHref] = useState<string | null>(null);
+  const [teamCollapsed, setTeamCollapsed] = useState(cachedTeamCollapsed);
   const [currentUser, setCurrentUser] = useState<AdvisorDTO | null>(cachedUser);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>(cachedAdvisors);
   const [authChecked, setAuthChecked] = useState(Boolean(cachedUser));
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("millennium_crm_team_collapsed");
+      if (saved === "1") {
+        cachedTeamCollapsed = true;
+        setTeamCollapsed(true);
+      }
+    } catch {}
+  }, []);
+
+  function toggleTeamCollapsed() {
+    setTeamCollapsed((prev) => {
+      const next = !prev;
+      cachedTeamCollapsed = next;
+      try {
+        localStorage.setItem("millennium_crm_team_collapsed", next ? "1" : "0");
+      } catch {}
+      return next;
+    });
+  }
 
   useEffect(() => {
     setPendingHref(null);
@@ -242,22 +268,24 @@ export function AppShell({
                   setMobileOpen(false);
                   if (!isCurrentRoute) setPendingHref(item.href);
                 }}
-                className={`relative flex h-9 items-center justify-between rounded-lg px-2.5 text-[14px] transition-[background-color,color] duration-150 ${
+                className={`group relative flex h-9 items-center justify-between rounded-lg px-2.5 text-[14px] transition-[background-color,color] duration-150 ${
                   isActive
                     ? "bg-[var(--brand-blue-soft)] font-medium text-[var(--brand-blue)]"
-                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                    : "text-[var(--text-secondary)] hover:bg-[var(--brand-blue-soft)] hover:font-medium hover:text-[var(--brand-blue)]"
                 }`}
               >
-                {isActive && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[var(--brand-blue)]"
-                  />
-                )}
+                <span
+                  aria-hidden="true"
+                  className={`absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[var(--brand-blue)] transition-opacity duration-150 ${
+                    isActive ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                  }`}
+                />
                 <span className="flex items-center gap-2.5">
                   <Icon
-                    className={`h-4 w-4 ${
-                      isActive ? "text-[var(--brand-blue)]" : "text-[var(--text-muted)]"
+                    className={`h-4 w-4 transition-colors duration-150 ${
+                      isActive
+                        ? "text-[var(--brand-blue)]"
+                        : "text-[var(--text-muted)] group-hover:text-[var(--brand-blue)]"
                     }`}
                     strokeWidth={1.5}
                   />
@@ -287,14 +315,21 @@ export function AppShell({
                   key={srv.key}
                   href={`/pipeline?service=${srv.key}`}
                   onClick={() => setMobileOpen(false)}
-                  className="flex h-9 items-center justify-between rounded-lg px-2.5 text-[14px] text-[var(--text-secondary)] transition-[background-color,color] duration-150 hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                  className="group relative flex h-9 items-center justify-between rounded-lg px-2.5 text-[14px] text-[var(--text-secondary)] transition-[background-color,color] duration-150 hover:bg-[var(--brand-blue-soft)] hover:font-medium hover:text-[var(--brand-blue)]"
                 >
+                  <span
+                    aria-hidden="true"
+                    className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[var(--brand-blue)] opacity-0 transition-opacity duration-150 group-hover:opacity-100"
+                  />
                   <span className="flex items-center gap-2.5">
-                    <Icon className="h-4 w-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                    <Icon
+                      className="h-4 w-4 text-[var(--text-muted)] transition-colors duration-150 group-hover:text-[var(--brand-blue)]"
+                      strokeWidth={1.5}
+                    />
                     <span>{srv.label}</span>
                   </span>
                   {typeof count === "number" && (
-                    <span className="tabular-nums text-[13px] text-[var(--text-muted)]">
+                    <span className="tabular-nums text-[13px] text-[var(--text-muted)] transition-colors duration-150 group-hover:text-[var(--brand-blue)]">
                       {count}
                     </span>
                   )}
@@ -304,47 +339,69 @@ export function AppShell({
           </div>
         </div>
 
-        {/* Team Members (Admin only) */}
-        {isAdmin && advisors.length > 0 && (
-          <div className="space-y-2">
-            <div className="flex items-center justify-between px-2.5">
-              <span className="text-[13px] font-medium text-[var(--text-muted)]">
-                Team
-              </span>
-              <Link
-                href="/settings"
-                className="text-[13px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-              >
-                Manage
-              </Link>
-            </div>
-            <div className="space-y-1.5 px-1">
-              {advisors.slice(0, 6).map((adv) => (
-                <Link
-                  key={adv.id}
-                  href={`/pipeline?advisorId=${adv.id}`}
-                  onClick={() => setMobileOpen(false)}
-                  className="flex items-center gap-2.5 rounded-lg px-1.5 py-1.5 transition-[background-color] duration-150 hover:bg-[var(--bg-subtle)]"
-                >
-                  <span
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-medium text-white"
-                    style={{ backgroundColor: adv.avatarColor }}
+        {/* Sales Team (Admin only) */}
+        {isAdmin &&
+          (() => {
+            const salesTeam = advisors.filter((adv) => adv.role !== "admin");
+            if (salesTeam.length === 0) return null;
+            return (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between px-2.5">
+                  <button
+                    type="button"
+                    onClick={toggleTeamCollapsed}
+                    aria-expanded={!teamCollapsed}
+                    className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
                   >
-                    {initials(adv.name)}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[13px] font-medium text-[var(--text-primary)]">
-                      {adv.name}
-                    </div>
-                    <div className="truncate text-[12px] text-[var(--text-muted)]">
-                      {adv.role === "admin" ? "Admin" : adv.title}
-                    </div>
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                        teamCollapsed ? "-rotate-90" : ""
+                      }`}
+                      strokeWidth={1.75}
+                    />
+                    <span>Team</span>
+                    <span className="tabular-nums text-[12px] opacity-75">
+                      ({salesTeam.length})
+                    </span>
+                  </button>
+                  <Link
+                    href="/settings"
+                    onClick={() => setMobileOpen(false)}
+                    className="text-[13px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    Manage
+                  </Link>
+                </div>
+                {!teamCollapsed && (
+                  <div className="animate-fade-in space-y-1.5 px-1">
+                    {salesTeam.slice(0, 6).map((adv) => (
+                      <Link
+                        key={adv.id}
+                        href={`/pipeline?advisorId=${adv.id}`}
+                        onClick={() => setMobileOpen(false)}
+                        className="flex items-center gap-2.5 rounded-lg px-1.5 py-1.5 transition-[background-color] duration-150 hover:bg-[var(--bg-subtle)]"
+                      >
+                        <span
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-medium text-white"
+                          style={{ backgroundColor: adv.avatarColor }}
+                        >
+                          {initials(adv.name)}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                            {adv.name}
+                          </div>
+                          <div className="truncate text-[12px] text-[var(--text-muted)]">
+                            {adv.title}
+                          </div>
+                        </div>
+                      </Link>
+                    ))}
                   </div>
-                </Link>
-              ))}
-            </div>
-          </div>
-        )}
+                )}
+              </div>
+            );
+          })()}
       </div>
 
       {/* Signed-in user footer */}
