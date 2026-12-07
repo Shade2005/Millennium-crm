@@ -121,6 +121,12 @@ export default function OverviewPage() {
     loadAll();
   }, [loadAll]);
 
+  useEffect(() => {
+    const onSync = () => loadAll(true);
+    window.addEventListener("crm:leads-changed", onSync);
+    return () => window.removeEventListener("crm:leads-changed", onSync);
+  }, [loadAll]);
+
   const visibleLeads = useMemo(
     () => leads.filter((l) => !hiddenLeadIds.has(l.id)),
     [leads, hiddenLeadIds]

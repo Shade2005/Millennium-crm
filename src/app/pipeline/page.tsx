@@ -271,6 +271,12 @@ function PipelineContent() {
     loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    const onSync = () => loadData(true);
+    window.addEventListener("crm:leads-changed", onSync);
+    return () => window.removeEventListener("crm:leads-changed", onSync);
+  }, [loadData]);
+
   const visibleLeads = useMemo(
     () => leads.filter((l) => !hiddenLeadIds.has(l.id)),
     [leads, hiddenLeadIds]

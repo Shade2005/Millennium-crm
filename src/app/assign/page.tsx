@@ -146,6 +146,12 @@ export default function AssignLeadsPage() {
     loadAll();
   }, [loadAll]);
 
+  useEffect(() => {
+    const onSync = () => loadAll(true);
+    window.addEventListener("crm:leads-changed", onSync);
+    return () => window.removeEventListener("crm:leads-changed", onSync);
+  }, [loadAll]);
+
   // Automatically trigger backend auto-assignment when any lead's 45s window hits 0s
   useEffect(() => {
     if (nowMs === 0) return;

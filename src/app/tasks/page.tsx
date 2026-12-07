@@ -61,6 +61,12 @@ export default function TasksPage() {
     loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    const onSync = () => loadData(true);
+    window.addEventListener("crm:leads-changed", onSync);
+    return () => window.removeEventListener("crm:leads-changed", onSync);
+  }, [loadData]);
+
   async function markContacted(lead: LeadSummaryDTO) {
     const prevLeads = leads;
     const nowIso = new Date().toISOString();

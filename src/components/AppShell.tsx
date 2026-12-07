@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { CommandPalette } from "@/components/CommandPalette";
 import { AppShellSkeleton } from "@/components/Skeletons";
+import { useToast } from "@/components/ToastProvider";
 import type { AdvisorDTO } from "@/types/crm";
 import type { ServiceKey } from "@/lib/domain";
 
@@ -84,6 +85,7 @@ export function AppShell({
 }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const { toast } = useToast();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [pendingHref, setPendingHref] = useState<string | null>(null);
@@ -91,6 +93,8 @@ export function AppShell({
   const [currentUser, setCurrentUser] = useState<AdvisorDTO | null>(cachedUser);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>(cachedAdvisors);
   const [authChecked, setAuthChecked] = useState(Boolean(cachedUser));
+  const knownApprovedIdsRef = useRef<Set<number> | null>(null);
+  const knownPendingIdsRef = useRef<Set<number> | null>(null);
 
   useEffect(() => {
     try {
@@ -188,6 +192,89 @@ export function AppShell({
       active = false;
     };
   }, [requireAdminPage, router, onUserLoaded]);
+
+  // Live background sync (5s while tab visible) so approved/assigned leads appear instantly with toast notifications
+  useEffect(() => {
+    if (!authChecked || !currentUser) return;
+    let active = true;
+
+    async function pollSync() {
+      if (!active || document.visibilityState !== "visible") return;
+      try {
+        const res = await fetch("/api/leads/sync-state");
+        if (!res.ok || !active) return;
+        const data: {
+          approvedLeads?: { id: number; fullName: string }[];
+          pendingLeads?: { id: number; fullName: string }[];
+        } = await res.json();
+
+        const approvedList = data.approvedLeads ?? [];
+        const pendingList = data.pendingLeads ?? [];
+        const nextApprovedIds = new Set(approvedList.map((l) => l.id));
+        const nextPendingIds = new Set(pendingList.map((l) => l.id));
+
+        if (knownApprovedIdsRef.current === null) {
+          knownApprovedIdsRef.current = nextApprovedIds;
+          knownPendingIdsRef.current = nextPendingIds;
+          return;
+        }
+
+        const prevApproved = knownApprovedIdsRef.current;
+        const prevPending = knownPendingIdsRef.current ?? new Set<number>();
+
+        const newlyApproved = approvedList.filter((l) => !prevApproved.has(l.id));
+        const newlyPending = pendingList.filter((l) => !prevPending.has(l.id));
+        const removedApproved = Array.from(prevApproved).some(
+          (id) => !nextApprovedIds.has(id)
+        );
+
+        knownApprovedIdsRef.current = nextApprovedIds;
+        knownPendingIdsRef.current = nextPendingIds;
+
+        if (currentUser?.role !== "admin" && newlyApproved.length > 0) {
+          const first = newlyApproved[0];
+          toast({
+            message:
+              newlyApproved.length === 1
+                ? `Lead approved: ${first.fullName}`
+                : `${newlyApproved.length} leads approved & assigned`,
+            description: "Your view has been updated automatically.",
+            tone: "success",
+            durationMs: 5500,
+          });
+          window.dispatchEvent(new CustomEvent("crm:leads-changed"));
+        } else if (currentUser?.role === "admin" && newlyPending.length > 0) {
+          const first = newlyPending[0];
+          toast({
+            message:
+              newlyPending.length === 1
+                ? `New lead pending approval: ${first.fullName}`
+                : `${newlyPending.length} new leads pending approval`,
+            description: "Review in Assign leads to verify & approve.",
+            durationMs: 5500,
+          });
+          window.dispatchEvent(new CustomEvent("crm:leads-changed"));
+        } else if (newlyApproved.length > 0 || removedApproved) {
+          window.dispatchEvent(new CustomEvent("crm:leads-changed"));
+        }
+      } catch {
+        // Ignore transient network errors during background poll
+      }
+    }
+
+    pollSync();
+    const interval = setInterval(pollSync, 5000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") pollSync();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      active = false;
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [authChecked, currentUser, toast]);
 
   async function handleLogout() {
     cachedUser = null;
