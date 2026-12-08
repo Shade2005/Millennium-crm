@@ -185,15 +185,15 @@ export const SOURCE_LABELS: Record<LeadSource, string> = {
 };
 
 export const LANGUAGES = [
-  "English",
+  "Arabic",
   "Malayalam",
-  "Sinhala",
   "Tamil",
+  "Gujarati",
+  "Sinhala",
+  "Nepali",
+  "Filipino",
   "Hindi",
   "Punjabi",
-  "Tagalog",
-  "Nepali",
-  "Arabic",
 ] as const;
 
 export interface QuickReplyTemplate {
@@ -322,14 +322,16 @@ export function inferCorridorFromCampaign(campaignName: string): string {
 
 export function inferLanguageFromCampaign(campaignName: string): string {
   const lower = campaignName.toLowerCase();
+  if (lower.includes("arabic") || lower.includes("gcc") || lower.includes("uae")) return "Arabic";
   if (lower.includes("malayalam") || lower.includes("kerala")) return "Malayalam";
   if (lower.includes("tamil")) return "Tamil";
-  if (lower.includes("sinhala") || lower.includes(" sl ") || lower.endsWith(" sl")) return "Sinhala";
-  if (lower.includes("filipino")) return "Tagalog";
+  if (lower.includes("gujarat")) return "Gujarati";
+  if (lower.includes("sinhala") || lower.includes("shingla") || lower.includes(" sl ") || lower.endsWith(" sl")) return "Sinhala";
+  if (lower.includes("filipino") || lower.includes("tagalog")) return "Filipino";
   if (lower.includes("nepal") || lower.includes(" nl ")) return "Nepali";
   if (lower.includes("punjabi") || lower.includes("punjab")) return "Punjabi";
   if (lower.includes("north") || lower.includes("ind")) return "Hindi";
-  return "English";
+  return "Hindi";
 }
 
 export function formatAed(amount: number): string {
@@ -356,7 +358,7 @@ export function inferDefaultsFromPhone(
   const target = targetByService[service];
 
   if (digits.startsWith("971")) {
-    return { corridor: `UAE -> ${target}`, language: "English", countryLabel: "UAE (+971)" };
+    return { corridor: `UAE -> ${target}`, language: "Arabic", countryLabel: "UAE (+971)" };
   }
   if (digits.startsWith("94")) {
     return {
@@ -373,7 +375,7 @@ export function inferDefaultsFromPhone(
     };
   }
   if (digits.startsWith("63")) {
-    return { corridor: `PHL -> ${target}`, language: "Tagalog", countryLabel: "Philippines (+63)" };
+    return { corridor: `PHL -> ${target}`, language: "Filipino", countryLabel: "Philippines (+63)" };
   }
   if (digits.startsWith("977")) {
     return {

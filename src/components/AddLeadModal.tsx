@@ -49,7 +49,7 @@ export function AddLeadModal({
   const [service, setService] = useState<ServiceKey>(defaultService);
   const [source, setSource] = useState<LeadSource>("WHATSAPP");
   const [corridor, setCorridor] = useState("UAE -> UK");
-  const [language, setLanguage] = useState("English");
+  const [language, setLanguage] = useState<string>(LANGUAGES[0]);
   const [campaignName, setCampaignName] = useState("Direct WhatsApp");
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);

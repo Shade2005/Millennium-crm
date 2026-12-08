@@ -57,7 +57,7 @@ export default function SettingsPage() {
   const [mPassword, setMPassword] = useState("");
   const [mRole, setMRole] = useState<"admin" | "advisor">("advisor");
   const [mTitle, setMTitle] = useState("Sales Advisor");
-  const [mLanguages, setMLanguages] = useState<string[]>(["English"]);
+  const [mLanguages, setMLanguages] = useState<string[]>([LANGUAGES[0]]);
   const [mServices, setMServices] = useState<ServiceKey[]>([
     "STUDY",
     "WORK",
@@ -75,7 +75,7 @@ export default function SettingsPage() {
 
   // New routing rule state
   const [ruleService, setRuleService] = useState("STUDY");
-  const [ruleLang, setRuleLang] = useState("English");
+  const [ruleLang, setRuleLang] = useState<string>(LANGUAGES[0]);
   const [ruleAdvisorId, setRuleAdvisorId] = useState<number>(0);
 
   // Live webhook simulator state
@@ -131,7 +131,7 @@ export default function SettingsPage() {
     setMPassword("");
     setMRole("advisor");
     setMTitle("Sales Advisor");
-    setMLanguages(["English"]);
+    setMLanguages([LANGUAGES[0]]);
     setMServices(["STUDY", "WORK", "IMMIGRATION", "VISIT"]);
     setMActive(true);
     setMError("");
