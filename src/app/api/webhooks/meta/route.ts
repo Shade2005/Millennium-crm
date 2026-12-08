@@ -53,6 +53,40 @@ function normalizeLanguage(raw: string): string {
   return cleaned.charAt(0).toUpperCase() + cleaned.slice(1).toLowerCase();
 }
 
+const MAIN_PAGE_ID = "1319571181237096";
+
+function resolvePageAccessToken(pageId?: string): string {
+  const pid = String(pageId || "").trim();
+
+  if (pid && process.env.META_PAGE_TOKENS) {
+    try {
+      const parsed = JSON.parse(process.env.META_PAGE_TOKENS) as Record<
+        string,
+        string
+      >;
+      if (parsed && typeof parsed[pid] === "string" && parsed[pid].trim()) {
+        return parsed[pid].trim();
+      }
+    } catch (err) {
+      console.error("Invalid META_PAGE_TOKENS JSON:", err);
+    }
+  }
+
+  if (pid) {
+    const perPage = process.env[`META_PAGE_ACCESS_TOKEN_${pid}`];
+    if (perPage && perPage.trim()) return perPage.trim();
+  }
+
+  if (
+    pid === MAIN_PAGE_ID &&
+    process.env.META_PAGE_ACCESS_TOKEN_MAIN?.trim()
+  ) {
+    return process.env.META_PAGE_ACCESS_TOKEN_MAIN.trim();
+  }
+
+  return (process.env.META_PAGE_ACCESS_TOKEN || "").trim();
+}
+
 /**
  * Meta Lead Ads Webhook Receiver (POST)
  * Handles both:
@@ -65,18 +99,21 @@ export async function POST(req: NextRequest) {
 
     // 1) Official Meta Lead Ads webhook payload
     if (body?.object === "page" && Array.isArray(body.entry)) {
-      const accessToken = process.env.META_PAGE_ACCESS_TOKEN;
-      if (!accessToken) {
-        return NextResponse.json(
-          { error: "META_PAGE_ACCESS_TOKEN is not configured." },
-          { status: 500 }
-        );
-      }
-
       const createdLeads = [];
       let ignoredCount = 0;
+      let missingTokenPages = 0;
 
       for (const entry of body.entry) {
+        const pageId = String(entry?.id || "").trim();
+        const accessToken = resolvePageAccessToken(pageId);
+        if (!accessToken) {
+          console.error(
+            `No Meta Page Access Token configured for pageId=${pageId || "unknown"}`
+          );
+          missingTokenPages += 1;
+          continue;
+        }
+
         const changes = Array.isArray(entry?.changes) ? entry.changes : [];
         for (const change of changes) {
           if (change?.field !== "leadgen") continue;
@@ -148,8 +185,20 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      if (missingTokenPages > 0 && createdLeads.length === 0 && ignoredCount === 0) {
+        return NextResponse.json(
+          { error: "No Meta Page Access Token configured for incoming page." },
+          { status: 500 }
+        );
+      }
+
       return NextResponse.json(
-        { ok: true, createdCount: createdLeads.length, ignoredCount },
+        {
+          ok: true,
+          createdCount: createdLeads.length,
+          ignoredCount,
+          missingTokenPages,
+        },
         { status: 200 }
       );
     }
