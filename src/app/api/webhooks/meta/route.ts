@@ -47,6 +47,12 @@ function pickField(fields: MetaFieldData[], candidates: string[]): string {
   return "";
 }
 
+function normalizeLanguage(raw: string): string {
+  const cleaned = raw.trim();
+  if (!cleaned) return "";
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1).toLowerCase();
+}
+
 /**
  * Meta Lead Ads Webhook Receiver (POST)
  * Handles both:
@@ -114,9 +120,13 @@ export async function POST(req: NextRequest) {
               "mobile",
             ]) || "+971500000000";
           const email = pickField(fieldData, ["email", "work_email"]);
+          const rawLang = pickField(fieldData, [
+            "preffered_language",
+            "preferred_language",
+            "language",
+          ]);
           const language =
-            pickField(fieldData, ["preferred_language", "language"]) ||
-            inferLanguageFromCampaign(campaignName);
+            normalizeLanguage(rawLang) || inferLanguageFromCampaign(campaignName);
 
           const service = classifyCampaignService(campaignName);
           const corridor = inferCorridorFromCampaign(campaignName);
@@ -130,6 +140,7 @@ export async function POST(req: NextRequest) {
             campaignName,
             corridor,
             language,
+            enableAutoAssignTimer: true,
             initialMessage: `Submitted Meta Lead Ad form (${campaignName}).`,
           });
 
@@ -169,7 +180,13 @@ export async function POST(req: NextRequest) {
       source: "META_AD",
       campaignName,
       corridor: String(body.corridor || inferCorridorFromCampaign(campaignName)),
-      language: String(body.language || inferLanguageFromCampaign(campaignName)),
+      language:
+        normalizeLanguage(
+          String(
+            body.language || body.preffered_language || body.preferred_language || ""
+          )
+        ) || inferLanguageFromCampaign(campaignName),
+      enableAutoAssignTimer: true,
       initialMessage: String(
         body.message || `Submitted Meta Lead Ad form on campaign "${campaignName}".`
       ),

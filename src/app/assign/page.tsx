@@ -8,11 +8,12 @@ import {
   ArrowDown,
   Shuffle,
   Check,
-  Users,
   Clock,
   Trash2,
   ShieldCheck,
   X,
+  Upload,
+  Sparkles,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { SelectDropdown } from "@/components/SelectDropdown";
@@ -66,6 +67,8 @@ export default function AssignLeadsPage() {
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>([]);
   const [verifyingId, setVerifyingId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+  const [importingCsv, setImportingCsv] = useState(false);
+  const [autoAssigningId, setAutoAssigningId] = useState<number | null>(null);
   const [selectedLeadId, setSelectedLeadId] = useState<number | null>(null);
   const [hiddenLeadIds, setHiddenLeadIds] = useState<Set<number>>(new Set());
 
@@ -183,15 +186,17 @@ export default function AssignLeadsPage() {
 
   const advisorCounts = useMemo(() => {
     let unassigned = 0;
+    let unassignedManual = 0;
     const byId = new Map<number, number>();
     for (const l of visibleLeads) {
       if (!l.assignedAdvisorId) {
         unassigned += 1;
+        if (!l.autoAssignAt) unassignedManual += 1;
       } else {
         byId.set(l.assignedAdvisorId, (byId.get(l.assignedAdvisorId) ?? 0) + 1);
       }
     }
-    return { unassigned, byId };
+    return { unassigned, unassignedManual, byId };
   }, [visibleLeads]);
 
   const filteredLeads = useMemo(() => {
@@ -481,33 +486,123 @@ export default function AssignLeadsPage() {
     persistLeadOrder(copy);
   }
 
+  async function handleAutoAssign(leadIds?: number[]) {
+    const isSingle = leadIds && leadIds.length === 1;
+    if (isSingle) setAutoAssigningId(leadIds[0]);
+    else setBulkWorking(true);
+
+    try {
+      const res = await fetch("/api/leads/auto-assign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(leadIds ? { leadIds } : {}),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast({ message: data.error || "Auto-assign failed", tone: "danger" });
+        return;
+      }
+
+      if (data.assignedCount === 0) {
+        toast({
+          message: "No unassigned leads matched active routing rules.",
+          tone: "default",
+        });
+      } else {
+        toast({
+          message: `Auto-assigned ${data.assignedCount} lead${data.assignedCount === 1 ? "" : "s"} via routing rules`,
+          tone: "success",
+        });
+      }
+      if (!isSingle) setSelectedIds(new Set());
+      await loadAll(true);
+    } catch {
+      toast({ message: "Network error auto-assigning leads", tone: "danger" });
+    } finally {
+      if (isSingle) setAutoAssigningId(null);
+      else setBulkWorking(false);
+    }
+  }
+
+  async function handleLeadsCsvChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const input = e.target;
+    const file = input.files?.[0];
+    if (!file) return;
+
+    setImportingCsv(true);
+    try {
+      const csvText = await file.text();
+      const res = await fetch("/api/import/csv", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "leads", csvText }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast({ message: data.error || "Failed to import leads CSV", tone: "danger" });
+        return;
+      }
+
+      const skippedMsg =
+        data.skippedStartupCount > 0
+          ? ` (excluded ${data.skippedStartupCount} Startup/Company Formation rows)`
+          : "";
+      toast({
+        message: `Imported ${data.importedCount} leads${skippedMsg}`,
+        tone: data.importedCount > 0 ? "success" : "default",
+      });
+      await loadAll(true);
+    } catch {
+      toast({ message: "Network error importing leads CSV", tone: "danger" });
+    } finally {
+      setImportingCsv(false);
+      input.value = "";
+    }
+  }
+
   return (
     <AppShell
       requireAdminPage
       onSelectLead={(id) => setSelectedLeadId(id)}
     >
-      <div className="mx-auto w-full max-w-[1400px] space-y-5 px-6 py-6">
+      <div className="mx-auto w-full max-w-[1400px] space-y-6 px-6 py-7">
         {/* Page Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+        <div className="flex flex-col gap-4 border-b border-[var(--border-hairline)] pb-6 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
+          <div className="min-w-0 space-y-1">
             <h1 className="text-[24px] font-semibold tracking-[-0.02em]">
               Assign & arrange leads
             </h1>
-            <p className="text-[13px] text-[var(--text-muted)]">
+            <p className="text-[13px] leading-relaxed text-[var(--text-muted)]">
               Drag leads onto an advisor card to assign, bulk-distribute, or drag rows to re-order queue priority
             </p>
           </div>
-          <div className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-band)] px-3 py-1.5 text-[13px] text-[var(--text-secondary)]">
-            <Users className="h-4 w-4 text-[var(--brand-blue)]" strokeWidth={1.6} />
-            <span className="tabular-nums font-medium text-[var(--text-primary)]">
-              {visibleLeads.length}
-            </span>
-            <span>total leads</span>
-            <span>·</span>
-            <span className="tabular-nums font-medium text-[var(--brand-red)]">
-              {advisorCounts.unassigned}
-            </span>
-            <span>unassigned</span>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            {advisorCounts.unassignedManual > 0 && (
+              <button
+                type="button"
+                disabled={bulkWorking}
+                onClick={() => handleAutoAssign()}
+                className="inline-flex h-10 items-center gap-2 rounded-xl border border-[var(--brand-blue)]/30 bg-[var(--brand-blue-soft)] px-4 text-[13px] font-medium text-[var(--brand-blue)] transition-colors hover:bg-[var(--brand-blue)] hover:text-white disabled:opacity-50"
+              >
+                <Sparkles className="h-4 w-4" strokeWidth={1.6} />
+                <span>Auto Assign All</span>
+              </button>
+            )}
+            <label
+              className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl bg-[var(--bg-obsidian)] px-4 text-[13px] font-medium text-white transition-opacity hover:opacity-90 ${
+                importingCsv ? "pointer-events-none opacity-60" : ""
+              }`}
+            >
+              <Upload className="h-4 w-4" strokeWidth={1.6} />
+              <span>{importingCsv ? "Importing..." : "Upload"}</span>
+              <input
+                type="file"
+                accept=".csv,.tsv,text/csv,text/tab-separated-values"
+                onChange={handleLeadsCsvChange}
+                disabled={importingCsv}
+                className="sr-only"
+              />
+            </label>
           </div>
         </div>
 
@@ -678,8 +773,8 @@ export default function AssignLeadsPage() {
         </div>
 
         {/* Filter & Bulk Action Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-band)] px-4 py-3">
-          <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-band)] p-4">
+          <div className="flex flex-wrap items-center gap-3">
             <div className="relative">
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]"
@@ -719,7 +814,7 @@ export default function AssignLeadsPage() {
           </div>
 
           {selectedIds.size > 0 && (
-            <div className="animate-fade-in flex flex-wrap items-center gap-2">
+            <div className="animate-fade-in flex flex-wrap items-center gap-2.5 border-t border-[var(--border-hairline)] pt-3 w-full">
               <span className="tabular-nums rounded-lg bg-[var(--bg-obsidian)] px-2.5 py-1 text-[12px] font-medium text-white">
                 {selectedIds.size} selected
               </span>
@@ -745,6 +840,15 @@ export default function AssignLeadsPage() {
               >
                 <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
                 Assign selected
+              </button>
+              <button
+                type="button"
+                disabled={bulkWorking}
+                onClick={() => handleAutoAssign(Array.from(selectedIds))}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--brand-blue)]/30 bg-[var(--brand-blue-soft)] px-3 py-1.5 text-[13px] font-medium text-[var(--brand-blue)] hover:bg-[var(--brand-blue)] hover:text-white disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" strokeWidth={1.6} />
+                Auto assign
               </button>
               {salesAdvisors.length > 1 && (
                 <button
@@ -796,9 +900,7 @@ export default function AssignLeadsPage() {
           {loading ? (
             <div className="p-4">
               <table className="w-full">
-                <tbody>
-                  <TableRowsSkeleton rows={7} cols={5} />
-                </tbody>
+                <TableRowsSkeleton rows={7} cols={5} />
               </table>
             </div>
           ) : filteredLeads.length === 0 ? (
@@ -910,6 +1012,17 @@ export default function AssignLeadsPage() {
                     </div>
 
                     <div className="flex shrink-0 items-center gap-2">
+                      {!l.assignedAdvisorId && autoAssignSecLeft === null && (
+                        <button
+                          type="button"
+                          disabled={autoAssigningId === l.id || bulkWorking}
+                          onClick={() => handleAutoAssign([l.id])}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--brand-blue)]/30 bg-[var(--brand-blue-soft)] px-2.5 py-1 text-[12px] font-medium text-[var(--brand-blue)] transition-colors hover:bg-[var(--brand-blue)] hover:text-white disabled:opacity-50"
+                        >
+                          <Sparkles className="h-3 w-3" strokeWidth={1.75} />
+                          <span>{autoAssigningId === l.id ? "Assigning..." : "Auto assign"}</span>
+                        </button>
+                      )}
                       <SelectDropdown
                         value={l.assignedAdvisorId ? String(l.assignedAdvisorId) : ""}
                         ariaLabel={`Assign advisor for ${l.fullName}`}

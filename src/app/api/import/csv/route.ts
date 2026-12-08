@@ -7,12 +7,51 @@ import { requireAdmin } from "@/lib/auth";
 import {
   classifyCampaignService,
   inferCorridorFromCampaign,
+  inferDefaultsFromPhone,
   inferLanguageFromCampaign,
   isExcludedStartupCampaign,
   type LeadSource,
   type ServiceKey,
 } from "@/lib/domain";
 import { createLeadWithDefaults } from "@/lib/lead-service";
+
+function normalizePhone(raw: string | undefined): string {
+  if (!raw) return "";
+  return raw.trim().replace(/^p:/i, "").trim();
+}
+
+function normalizeLanguage(raw: string | undefined): string {
+  const cleaned = (raw || "").trim();
+  if (!cleaned) return "";
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1).toLowerCase();
+}
+
+function isMetaLeadFormRow(row: Record<string, string>): boolean {
+  const hasLeadCols =
+    "full_name" in row ||
+    "phone_number" in row ||
+    "whatsapp_number" in row ||
+    "form_id" in row;
+  const hasCampaignMetricCols =
+    "Amount spent (AED)" in row ||
+    "spend_aed" in row ||
+    "Results" in row ||
+    "results" in row;
+  return hasLeadCols && !hasCampaignMetricCols;
+}
+
+function buildLeadFormNotes(row: Record<string, string>): string {
+  const parts: string[] = [];
+  if (row.notes?.trim()) parts.push(row.notes.trim());
+  const jobTarget = row["which_job_are_you_looking_for?"]?.trim();
+  if (jobTarget) parts.push(`Role sought: ${jobTarget.replaceAll("_", " ")}`);
+  if (row.current_job?.trim()) parts.push(`Current job: ${row.current_job.trim()}`);
+  if (row.current_salary?.trim()) parts.push(`Current salary: ${row.current_salary.trim()}`);
+  if (row.Priority?.trim()) parts.push(`Priority: ${row.Priority.trim()}`);
+  if (row.country?.trim()) parts.push(`Country: ${row.country.trim()}`);
+  if (row.platform?.trim()) parts.push(`Platform: ${row.platform.trim().toUpperCase()}`);
+  return parts.join(" | ");
+}
 
 export async function POST(req: NextRequest) {
   const auth = await requireAdmin();
@@ -41,6 +80,16 @@ export async function POST(req: NextRequest) {
     let skippedZeroSpendCount = 0;
 
     if (mode === "meta_ads") {
+      if (parsed.data.length > 0 && isMetaLeadFormRow(parsed.data[0])) {
+        return NextResponse.json(
+          {
+            error:
+              "This looks like a Meta Lead Ads Leads CSV, not a Campaign Performance export. Please upload it on the Assign Leads page.",
+          },
+          { status: 400 }
+        );
+      }
+
       for (const row of parsed.data) {
         const campaignName = (row["Campaign name"] || row["campaign_name"] || "").trim();
         if (!campaignName) continue;
@@ -113,26 +162,50 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Leads CSV import
+    // Leads CSV import (supports standard lead CSVs and Meta Lead Ads form exports)
     for (const row of parsed.data) {
-      const fullName = (row.fullName || row.name || row["Full Name"] || "").trim();
-      const phone = (row.phone || row.whatsapp || row["Phone"] || "").trim();
+      const fullName = (
+        row.fullName ||
+        row.name ||
+        row["Full Name"] ||
+        row.full_name ||
+        ""
+      ).trim();
+      const phone = normalizePhone(
+        row.phone ||
+          row.phone_number ||
+          row.whatsapp ||
+          row.whatsapp_number ||
+          row["Phone"]
+      );
       if (!fullName || !phone) continue;
 
-      const rawCampaign = (row.campaignName || row.campaign || "").trim();
+      const whatsapp = normalizePhone(row.whatsapp_number || row.whatsapp) || phone;
+
+      const rawCampaign = (
+        row.campaignName ||
+        row.campaign ||
+        row.campaign_name ||
+        row.ad_name ||
+        row.form_name ||
+        ""
+      ).trim();
       if (rawCampaign && isExcludedStartupCampaign(rawCampaign)) {
         skippedStartupCount += 1;
         continue;
       }
 
       const rawService = (row.service || "").toUpperCase();
+      const jobHint = row["which_job_are_you_looking_for?"] || "";
       const service: ServiceKey =
         rawService === "STUDY" ||
         rawService === "WORK" ||
         rawService === "IMMIGRATION" ||
         rawService === "VISIT"
           ? (rawService as ServiceKey)
-          : classifyCampaignService(rawCampaign || row.notes || "");
+          : classifyCampaignService(
+              `${rawCampaign} ${row.form_name || ""} ${jobHint} ${row.notes || ""}`
+            );
 
       const source: LeadSource =
         row.source === "META_AD" ||
@@ -143,16 +216,39 @@ export async function POST(req: NextRequest) {
           ? (row.source as LeadSource)
           : "META_AD";
 
+      const phoneDefaults = inferDefaultsFromPhone(phone, service);
+      const campaignCorridor = inferCorridorFromCampaign(rawCampaign);
+      const corridor =
+        row.corridor?.trim() ||
+        (campaignCorridor !== "UAE -> GBL"
+          ? campaignCorridor
+          : phoneDefaults?.corridor || campaignCorridor);
+
+      const language =
+        normalizeLanguage(
+          row.language || row.preffered_language || row.preferred_language
+        ) ||
+        (rawCampaign ? inferLanguageFromCampaign(rawCampaign) : "") ||
+        phoneDefaults?.language ||
+        "English";
+
+      const notes = buildLeadFormNotes(row);
+      const formLabel = (row.form_name || rawCampaign || "CSV Lead Import").trim();
+
       await createLeadWithDefaults({
         fullName,
         phone,
-        email: row.email || "",
+        whatsapp,
+        email: (row.email || "").trim(),
         service,
         source,
         campaignName: rawCampaign || "CSV Lead Import",
-        corridor: row.corridor || inferCorridorFromCampaign(rawCampaign),
-        language: row.language || inferLanguageFromCampaign(rawCampaign),
-        notes: row.notes || "",
+        corridor,
+        language,
+        notes,
+        initialMessage: row.form_name
+          ? `Imported from Meta Lead Form (${formLabel}).`
+          : undefined,
       });
       importedCount += 1;
     }

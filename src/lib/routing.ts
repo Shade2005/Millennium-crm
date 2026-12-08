@@ -68,10 +68,26 @@ export async function assignAdvisorForLead(
   }
 
   const salesOnly = activeAdvisors.filter((a) => a.role !== "admin");
-  const eligible = salesOnly.filter((a) => a.services.includes(service));
-  const pool = eligible.length > 0 ? eligible : salesOnly;
-  if (pool.length === 0) return null;
+  if (salesOnly.length === 0) return null;
 
-  pool.sort((a, b) => (countMap.get(a.id) ?? 0) - (countMap.get(b.id) ?? 0));
+  const byService = salesOnly.filter((a) => a.services.includes(service));
+  const servicePool = byService.length > 0 ? byService : salesOnly;
+
+  const speaksLeadLang = (a: (typeof salesOnly)[number]) =>
+    Boolean(normalizedLang) &&
+    a.languages.some((l) => l.trim().toLowerCase() === normalizedLang);
+
+  const langAndServicePool = servicePool.filter(speaksLeadLang);
+  const langOnlyPool = salesOnly.filter(speaksLeadLang);
+  const pool =
+    langAndServicePool.length > 0
+      ? langAndServicePool
+      : langOnlyPool.length > 0
+      ? langOnlyPool
+      : servicePool;
+
+  pool.sort(
+    (a, b) => (countMap.get(a.id) ?? 0) - (countMap.get(b.id) ?? 0) || a.id - b.id
+  );
   return pool[0].id;
 }

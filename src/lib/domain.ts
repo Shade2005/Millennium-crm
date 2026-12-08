@@ -190,6 +190,7 @@ export const LANGUAGES = [
   "Sinhala",
   "Tamil",
   "Hindi",
+  "Punjabi",
   "Tagalog",
   "Nepali",
   "Arabic",
@@ -326,6 +327,7 @@ export function inferLanguageFromCampaign(campaignName: string): string {
   if (lower.includes("sinhala") || lower.includes(" sl ") || lower.endsWith(" sl")) return "Sinhala";
   if (lower.includes("filipino")) return "Tagalog";
   if (lower.includes("nepal") || lower.includes(" nl ")) return "Nepali";
+  if (lower.includes("punjabi") || lower.includes("punjab")) return "Punjabi";
   if (lower.includes("north") || lower.includes("ind")) return "Hindi";
   return "English";
 }

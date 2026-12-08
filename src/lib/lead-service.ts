@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull, lte } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 import { db } from "@/db";
 import { activities, advisors, campaigns, leads } from "@/db/schema";
 import {
@@ -29,6 +29,7 @@ export interface CreateLeadInput {
   notes?: string;
   nextFollowupAt?: string | null;
   initialMessage?: string;
+  enableAutoAssignTimer?: boolean;
 }
 
 /**
@@ -99,6 +100,75 @@ export async function processDueAutoAssignments(): Promise<number> {
   return assignedCount;
 }
 
+/**
+ * Auto-assigns unassigned approved leads immediately using active routing rules.
+ * When leadIds is omitted, targets unassigned leads without a pending timer.
+ */
+export async function autoAssignLeadsByIds(
+  leadIds?: number[],
+  actorAdvisorId?: number | null
+): Promise<number> {
+  const conditions = [
+    eq(leads.approvalStatus, "APPROVED"),
+    isNull(leads.assignedAdvisorId),
+  ];
+
+  if (leadIds && leadIds.length > 0) {
+    conditions.push(inArray(leads.id, leadIds));
+  } else {
+    conditions.push(isNull(leads.autoAssignAt));
+  }
+
+  const targetLeads = await db
+    .select({
+      id: leads.id,
+      service: leads.service,
+      language: leads.language,
+    })
+    .from(leads)
+    .where(and(...conditions));
+
+  if (targetLeads.length === 0) return 0;
+
+  let assignedCount = 0;
+  for (const lead of targetLeads) {
+    const routedAdvisorId = await assignAdvisorForLead(
+      lead.service,
+      lead.language
+    );
+    if (routedAdvisorId === null) continue;
+
+    const [updated] = await db
+      .update(leads)
+      .set({
+        assignedAdvisorId: routedAdvisorId,
+        autoAssignAt: null,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(leads.id, lead.id), isNull(leads.assignedAdvisorId)))
+      .returning({ id: leads.id });
+
+    if (updated) {
+      assignedCount += 1;
+      const [adv] = await db
+        .select({ name: advisors.name })
+        .from(advisors)
+        .where(eq(advisors.id, routedAdvisorId))
+        .limit(1);
+
+      await db.insert(activities).values({
+        leadId: lead.id,
+        advisorId: actorAdvisorId ?? null,
+        type: "NOTE",
+        direction: "INTERNAL",
+        body: `Auto-assigned to ${adv?.name || "Advisor"} via routing rules.`,
+      });
+    }
+  }
+
+  return assignedCount;
+}
+
 export async function createLeadWithDefaults(input: CreateLeadInput) {
   const serviceDef = SERVICES[input.service];
   const language = input.language?.trim() || "English";
@@ -112,11 +182,13 @@ export async function createLeadWithDefaults(input: CreateLeadInput) {
     .limit(1);
 
   const approvalStatus = input.approvalStatus ?? "APPROVED";
-  // If no advisor was explicitly specified (and lead is approved), hold unassigned for 45s so Admins can manually assign
+  // Only automatic Meta webhook leads get the 45s auto-assign timer; manual/CSV leads wait for manual or button-triggered assignment
   const hasExplicitAdvisor = input.assignedAdvisorId !== undefined;
   const assignedAdvisorId = hasExplicitAdvisor ? input.assignedAdvisorId : null;
   const autoAssignAt =
-    !hasExplicitAdvisor && approvalStatus === "APPROVED"
+    !hasExplicitAdvisor &&
+    approvalStatus === "APPROVED" &&
+    input.enableAutoAssignTimer === true
       ? new Date(Date.now() + AUTO_ASSIGN_DELAY_MS)
       : null;
 
@@ -165,6 +237,8 @@ export async function createLeadWithDefaults(input: CreateLeadInput) {
     input.initialMessage?.trim() ||
     (autoAssignAt
       ? `Lead captured via ${input.source} (${campaignName}). Pending manual admin assignment (auto-routes in 45s).`
+      : assignedAdvisorId === null
+      ? `Lead captured via ${input.source} (${campaignName}). Pending manual assignment.`
       : `Lead captured via ${input.source} (${campaignName}). Routed for ${serviceDef.label}.`);
 
   await db.insert(activities).values({
