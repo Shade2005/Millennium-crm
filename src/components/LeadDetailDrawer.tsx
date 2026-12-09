@@ -65,8 +65,7 @@ type LoggableActivityType =
   | "WHATSAPP"
   | "MEETING"
   | "EMAIL"
-  | "IG_DM"
-  | "FOLLOWUP";
+  | "IG_DM";
 
 const LOG_ACTIVITY_OPTIONS: { value: LoggableActivityType; label: string }[] = [
   { value: "NOTE", label: "Internal note" },
@@ -75,7 +74,6 @@ const LOG_ACTIVITY_OPTIONS: { value: LoggableActivityType; label: string }[] = [
   { value: "MEETING", label: "Office visit / Meeting" },
   { value: "EMAIL", label: "Email" },
   { value: "IG_DM", label: "Instagram DM" },
-  { value: "FOLLOWUP", label: "Follow-up" },
 ];
 
 interface LeadDetailDrawerProps {
@@ -1020,40 +1018,6 @@ export function LeadDetailDrawer({
                       }}
                       className="tabular-nums w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px]"
                     />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className="mb-1 block text-[12px] text-[var(--text-muted)]">
-                      Next follow-up
-                    </label>
-                    <DateTimePicker
-                      mode="datetime"
-                      disabled={isClosedStage(lead.stage)}
-                      value={isClosedStage(lead.stage) ? null : lead.nextFollowupAt || null}
-                      ariaLabel="Next follow-up date and time"
-                      placeholder={
-                        isClosedStage(lead.stage)
-                          ? `Follow-ups paused (${lead.stage})`
-                          : "Schedule next follow-up..."
-                      }
-                      onChange={(iso) => {
-                        const prev = lead.nextFollowupAt;
-                        patchLead(
-                          { nextFollowupAt: iso },
-                          {
-                            toastMessage: iso
-                              ? "Follow-up scheduled"
-                              : "Follow-up cleared",
-                            undoPayload: { nextFollowupAt: prev },
-                          }
-                        );
-                      }}
-                    />
-                    {isClosedStage(lead.stage) && (
-                      <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                        Follow-ups are terminated in {lead.stage}. Move this case to another stage to schedule again.
-                      </p>
-                    )}
                   </div>
                 </div>
 

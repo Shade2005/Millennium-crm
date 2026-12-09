@@ -224,9 +224,7 @@ export async function createLeadWithDefaults(input: CreateLeadInput) {
       retainerPaidAed,
       notes: (input.notes || "").trim(),
       firstContactedAt: isAlreadyContacted ? new Date() : null,
-      nextFollowupAt: input.nextFollowupAt
-        ? new Date(input.nextFollowupAt)
-        : new Date(Date.now() + 15 * 60 * 1000),
+      nextFollowupAt: null,
     })
     .returning();
 

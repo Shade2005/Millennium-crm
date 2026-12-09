@@ -123,19 +123,13 @@ export async function GET() {
     .map((l) => {
       const ageMins = Math.floor((now - new Date(l.createdAt).getTime()) / 60000);
       const isUntouched = !l.firstContactedAt;
-      const isOverdueFollowup =
-        l.nextFollowupAt && new Date(l.nextFollowupAt).getTime() < now;
-      const isDueToday =
-        l.nextFollowupAt &&
-        new Date(l.nextFollowupAt).getTime() >= now &&
-        new Date(l.nextFollowupAt).getTime() <= todayEnd.getTime();
       const expiringDoc = (docByLead.get(l.id) ?? []).find((d) => {
         if (!d.expiryDate) return false;
         const diff = new Date(d.expiryDate).getTime() - now;
         return diff <= ninetyDaysMs;
       });
 
-      let priorityType: "SLA" | "OVERDUE" | "TODAY" | "EXPIRY" | null = null;
+      let priorityType: "SLA" | "EXPIRY" | null = null;
       let priorityReason = "";
       if (isUntouched) {
         priorityType = "SLA";
@@ -143,15 +137,9 @@ export async function GET() {
           ageMins > 15
             ? `Untouched ${ageMins}m (15m SLA breached)`
             : `New lead (${ageMins}m ago)`;
-      } else if (isOverdueFollowup) {
-        priorityType = "OVERDUE";
-        priorityReason = "Follow-up overdue";
       } else if (expiringDoc) {
         priorityType = "EXPIRY";
         priorityReason = `${expiringDoc.label} expires ${expiringDoc.expiryDate}`;
-      } else if (isDueToday) {
-        priorityType = "TODAY";
-        priorityReason = "Follow-up due today";
       }
 
       return {

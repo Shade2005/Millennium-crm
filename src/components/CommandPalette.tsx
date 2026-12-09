@@ -144,17 +144,6 @@ export function CommandPalette({
           }
         },
       },
-      {
-        id: "action-sla",
-        group: "Quick actions",
-        title: "Open 15-min SLA & follow-up queue",
-        subtitle: "Jump to untouched and overdue leads",
-        icon: CheckSquare,
-        run: () => {
-          onClose();
-          router.push("/tasks");
-        },
-      },
     ];
 
     const nav: PaletteItem[] = [

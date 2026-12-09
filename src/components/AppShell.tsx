@@ -40,13 +40,6 @@ interface AppShellProps {
 const PRIMARY_NAV = [
   { href: "/", label: "Overview", icon: LayoutDashboard, adminOnly: false },
   { href: "/pipeline", label: "Pipeline", icon: KanbanSquare, adminOnly: false },
-  {
-    href: "/tasks",
-    label: "Follow-ups",
-    icon: CheckSquare,
-    badgeKey: "overdue" as const,
-    adminOnly: false,
-  },
   { href: "/campaigns", label: "Campaigns", icon: BarChart3, adminOnly: true },
   { href: "/assign", label: "Assign leads", icon: ArrowLeftRight, adminOnly: true },
   { href: "/settings", label: "Settings", icon: Settings, adminOnly: true },
@@ -336,16 +329,7 @@ export function AppShell({
                 : pathname.startsWith(item.href);
             const isPending = pendingHref === item.href;
             const isActive = pendingHref ? isPending : isCurrentRoute;
-            const hasLiveBadgeCounts =
-              untouchedCount !== undefined || overdueCount !== undefined;
-            const computedFollowupsBadge = hasLiveBadgeCounts
-              ? (overdueCount ?? 0) + (untouchedCount ?? 0)
-              : cachedFollowupsBadge;
-            if (hasLiveBadgeCounts && computedFollowupsBadge !== cachedFollowupsBadge) {
-              cachedFollowupsBadge = computedFollowupsBadge;
-            }
-            const badge =
-              item.badgeKey === "overdue" ? computedFollowupsBadge : 0;
+            const badge = 0;
 
             return (
               <Link

@@ -906,22 +906,12 @@ function PipelineContent() {
                             )}
 
                             <div
-                              className={`mt-3 flex items-center justify-between text-[12px] tabular-nums ${
+                              className={`mt-3 flex items-center justify-end text-[12px] tabular-nums ${
                                 isSelected
                                   ? "text-white/75"
                                   : "text-[var(--text-muted)]"
                               }`}
                             >
-                              <span className="inline-flex items-center gap-1 rounded border border-current/20 px-1.5 py-0.5">
-                                <Calendar className="h-3 w-3" strokeWidth={1.5} />
-                                {card.nextFollowupAt
-                                  ? new Date(card.nextFollowupAt).toLocaleDateString(
-                                      "en-GB",
-                                      { day: "2-digit", month: "short" }
-                                    )
-                                  : "No date"}
-                              </span>
-
                               <span className="flex items-center gap-2.5">
                                 <span className="inline-flex items-center gap-1">
                                   <MessageSquare className="h-3 w-3" strokeWidth={1.5} />

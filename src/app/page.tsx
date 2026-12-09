@@ -313,9 +313,9 @@ export default function OverviewPage() {
           <div className="min-w-0 space-y-6">
             <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-5">
               <div className="mb-4 flex items-center justify-between">
-                <h2 className="text-[16px] font-semibold">Priority follow-ups</h2>
+                <h2 className="text-[16px] font-semibold">Priority attention</h2>
                 <Link
-                  href="/tasks"
+                  href="/pipeline"
                   className="text-[13px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 >
                   See all
