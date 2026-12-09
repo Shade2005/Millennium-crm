@@ -5,11 +5,14 @@ import { db } from "@/db";
 import { campaigns } from "@/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import {
+  buildMetaFormNotesAndMessage,
   classifyCampaignService,
   inferCorridorFromCampaign,
+  inferCorridorFromFormAnswers,
   inferDefaultsFromPhone,
   inferLanguageFromCampaign,
   isExcludedStartupCampaign,
+  normalizeMetaLanguage,
   type LeadSource,
   type ServiceKey,
 } from "@/lib/domain";
@@ -20,10 +23,17 @@ function normalizePhone(raw: string | undefined): string {
   return raw.trim().replace(/^p:/i, "").trim();
 }
 
-function normalizeLanguage(raw: string | undefined): string {
-  const cleaned = (raw || "").trim();
-  if (!cleaned) return "";
-  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1).toLowerCase();
+function pickCsvFieldByIncludes(
+  row: Record<string, string>,
+  needle: string
+): string {
+  const lowerNeedle = needle.toLowerCase();
+  for (const [k, v] of Object.entries(row)) {
+    if (k.toLowerCase().includes(lowerNeedle) && v?.trim()) {
+      return v.trim();
+    }
+  }
+  return "";
 }
 
 function isMetaLeadFormRow(row: Record<string, string>): boolean {
@@ -38,19 +48,6 @@ function isMetaLeadFormRow(row: Record<string, string>): boolean {
     "Results" in row ||
     "results" in row;
   return hasLeadCols && !hasCampaignMetricCols;
-}
-
-function buildLeadFormNotes(row: Record<string, string>): string {
-  const parts: string[] = [];
-  if (row.notes?.trim()) parts.push(row.notes.trim());
-  const jobTarget = row["which_job_are_you_looking_for?"]?.trim();
-  if (jobTarget) parts.push(`Role sought: ${jobTarget.replaceAll("_", " ")}`);
-  if (row.current_job?.trim()) parts.push(`Current job: ${row.current_job.trim()}`);
-  if (row.current_salary?.trim()) parts.push(`Current salary: ${row.current_salary.trim()}`);
-  if (row.Priority?.trim()) parts.push(`Priority: ${row.Priority.trim()}`);
-  if (row.country?.trim()) parts.push(`Country: ${row.country.trim()}`);
-  if (row.platform?.trim()) parts.push(`Platform: ${row.platform.trim().toUpperCase()}`);
-  return parts.join(" | ");
 }
 
 export async function POST(req: NextRequest) {
@@ -218,22 +215,44 @@ export async function POST(req: NextRequest) {
 
       const phoneDefaults = inferDefaultsFromPhone(phone, service);
       const campaignCorridor = inferCorridorFromCampaign(rawCampaign);
+      const livingRaw =
+        pickCsvFieldByIncludes(row, "currently_living") ||
+        (row.country || "").trim();
+      const destinationRaw = pickCsvFieldByIncludes(row, "destination");
+      const fallbackCorridor =
+        campaignCorridor !== "UAE -> GBL"
+          ? campaignCorridor
+          : phoneDefaults?.corridor || campaignCorridor;
       const corridor =
         row.corridor?.trim() ||
-        (campaignCorridor !== "UAE -> GBL"
-          ? campaignCorridor
-          : phoneDefaults?.corridor || campaignCorridor);
+        inferCorridorFromFormAnswers(
+          livingRaw,
+          destinationRaw,
+          rawCampaign,
+          fallbackCorridor
+        );
 
+      const rawCsvLang =
+        row.language ||
+        row.preffered_language ||
+        row.preferred_language ||
+        pickCsvFieldByIncludes(row, "language");
       const language =
-        normalizeLanguage(
-          row.language || row.preffered_language || row.preferred_language
-        ) ||
+        normalizeMetaLanguage(rawCsvLang) ||
         (rawCampaign ? inferLanguageFromCampaign(rawCampaign) : "") ||
         phoneDefaults?.language ||
         "English";
 
-      const notes = buildLeadFormNotes(row);
       const formLabel = (row.form_name || rawCampaign || "CSV Lead Import").trim();
+      const { notes, initialMessage } = buildMetaFormNotesAndMessage(
+        Object.entries(row).map(([key, value]) => ({ key, value: value || "" })),
+        {
+          campaignName: formLabel,
+          adName: (row.ad_name || "").trim(),
+          platform: (row.platform || "").trim(),
+          baseNotes: (row.notes || "").trim(),
+        }
+      );
 
       await createLeadWithDefaults({
         fullName,
@@ -246,9 +265,8 @@ export async function POST(req: NextRequest) {
         corridor,
         language,
         notes,
-        initialMessage: row.form_name
-          ? `Imported from Meta Lead Form (${formLabel}).`
-          : undefined,
+        initialMessage:
+          row.form_name || row.ad_name ? initialMessage : undefined,
       });
       importedCount += 1;
     }

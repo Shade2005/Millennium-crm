@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  buildMetaFormNotesAndMessage,
   classifyCampaignService,
   inferCorridorFromCampaign,
+  inferCorridorFromFormAnswers,
   inferLanguageFromCampaign,
   isExcludedStartupCampaign,
+  normalizeMetaLanguage,
   type ServiceKey,
 } from "@/lib/domain";
 import { createLeadWithDefaults } from "@/lib/lead-service";
@@ -62,19 +65,11 @@ function pickLanguageField(fields: MetaFieldData[]): string {
   return partial?.values?.[0]?.trim() || "";
 }
 
-function normalizeLanguage(raw: string): string {
-  const cleaned = raw.trim().toLowerCase();
-  if (!cleaned) return "";
-  if (cleaned.includes("malayalam")) return "Malayalam";
-  if (cleaned.includes("tamil")) return "Tamil";
-  if (cleaned.includes("nepali")) return "Nepali";
-  if (cleaned.includes("filipino") || cleaned.includes("tagalog")) return "Filipino";
-  if (cleaned.includes("punjabi")) return "Punjabi";
-  if (cleaned.includes("gujarati")) return "Gujarati";
-  if (cleaned.includes("hindi")) return "Hindi";
-  if (cleaned.includes("sinhala") || cleaned.includes("shingla")) return "Sinhala";
-  if (cleaned.includes("arabic")) return "Arabic";
-  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+function pickFieldByIncludes(fields: MetaFieldData[], needle: string): string {
+  const found = fields.find(
+    (f) => f.name?.toLowerCase().includes(needle.toLowerCase()) && f.values?.[0]
+  );
+  return found?.values?.[0]?.trim() || "";
 }
 
 const MAIN_PAGE_ID = "1319571181237096";
@@ -146,7 +141,7 @@ export async function POST(req: NextRequest) {
 
           const graphUrl = `https://graph.facebook.com/v21.0/${encodeURIComponent(
             String(leadgenId)
-          )}?fields=field_data,campaign_name,ad_name,form_id&access_token=${encodeURIComponent(
+          )}?fields=field_data,campaign_name,ad_name,form_id,platform&access_token=${encodeURIComponent(
             accessToken
           )}`;
 
@@ -183,10 +178,29 @@ export async function POST(req: NextRequest) {
           const email = pickField(fieldData, ["email", "work_email"]);
           const rawLang = pickLanguageField(fieldData);
           const language =
-            normalizeLanguage(rawLang) || inferLanguageFromCampaign(campaignName);
+            normalizeMetaLanguage(rawLang) || inferLanguageFromCampaign(campaignName);
+
+          const livingRaw =
+            pickFieldByIncludes(fieldData, "currently_living") ||
+            pickField(fieldData, ["country"]);
+          const destinationRaw = pickFieldByIncludes(fieldData, "destination");
 
           const service = classifyCampaignService(campaignName);
-          const corridor = inferCorridorFromCampaign(campaignName);
+          const corridor = inferCorridorFromFormAnswers(
+            livingRaw,
+            destinationRaw,
+            campaignName
+          );
+
+          const adName = String(leadData.ad_name || "").trim();
+          const platform = String(leadData.platform || "").trim();
+          const { notes, initialMessage } = buildMetaFormNotesAndMessage(
+            fieldData.map((f) => ({
+              key: f.name || "",
+              value: f.values?.[0] || "",
+            })),
+            { campaignName, adName, platform }
+          );
 
           const created = await createLeadWithDefaults({
             fullName,
@@ -197,8 +211,9 @@ export async function POST(req: NextRequest) {
             campaignName,
             corridor,
             language,
+            notes,
             enableAutoAssignTimer: true,
-            initialMessage: `Submitted Meta Lead Ad form (${campaignName}).`,
+            initialMessage,
           });
 
           createdLeads.push(created);
@@ -250,7 +265,7 @@ export async function POST(req: NextRequest) {
       campaignName,
       corridor: String(body.corridor || inferCorridorFromCampaign(campaignName)),
       language:
-        normalizeLanguage(
+        normalizeMetaLanguage(
           String(
             body.language || body.preffered_language || body.preferred_language || ""
           )

@@ -389,3 +389,144 @@ export function inferDefaultsFromPhone(
   }
   return null;
 }
+
+export function normalizeMetaLanguage(raw?: string | null): string {
+  const cleaned = (raw || "").trim().toLowerCase();
+  if (!cleaned) return "";
+  if (cleaned.includes("malayalam")) return "Malayalam";
+  if (cleaned.includes("tamil")) return "Tamil";
+  if (cleaned.includes("nepali")) return "Nepali";
+  if (cleaned.includes("filipino") || cleaned.includes("tagalog")) return "Filipino";
+  if (cleaned.includes("punjabi")) return "Punjabi";
+  if (cleaned.includes("gujarati")) return "Gujarati";
+  if (cleaned.includes("hindi")) return "Hindi";
+  if (cleaned.includes("sinhala") || cleaned.includes("shingla")) return "Sinhala";
+  if (cleaned.includes("arabic")) return "Arabic";
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+function mapOriginCode(raw: string): string {
+  const v = raw.toLowerCase();
+  if (!v) return "";
+  if (v.includes("united_arab_emirates") || v.includes("uae") || v.includes("dubai") || v.includes("emirates")) return "UAE";
+  if (v.includes("india") || v.includes("kerala") || v.includes("punjab") || v.includes("gujarat") || v.includes("tamil")) return "IND";
+  if (v.includes("nepal")) return "NPL";
+  if (v.includes("philippines")) return "PHL";
+  if (v.includes("sri_lanka") || v.includes("srilanka")) return "LKA";
+  if (v.includes("other")) return "INT";
+  return "";
+}
+
+function mapDestinationCode(raw: string): string {
+  const v = raw.toLowerCase();
+  if (!v || v.includes("not_sure") || v.includes("recommend") || v.includes("recommed")) return "";
+  if (v.includes("portugal")) return "PRT";
+  if (v.includes("albania")) return "ALB";
+  if (v.includes("dubai") || v.includes("uae")) return "DXB";
+  if (v.includes("canada")) return "CAN";
+  if (v.includes("uk") || v.includes("united_kingdom")) return "UK";
+  if (v.includes("europe")) return "EUR";
+  return "";
+}
+
+export function inferCorridorFromFormAnswers(
+  livingRaw: string,
+  destinationRaw: string,
+  campaignName: string,
+  fallbackCorridor?: string
+): string {
+  const campaignCorridor = inferCorridorFromCampaign(campaignName);
+  const [campOrigin, campDest] = campaignCorridor.split("->").map((s) => s.trim());
+
+  const origin = mapOriginCode(livingRaw) || campOrigin || "UAE";
+  const dest = mapDestinationCode(destinationRaw) || campDest || "GBL";
+
+  if (!mapOriginCode(livingRaw) && !mapDestinationCode(destinationRaw) && fallbackCorridor) {
+    return fallbackCorridor;
+  }
+  return `${origin} -> ${dest}`;
+}
+
+const IGNORED_META_FORM_KEYS = new Set([
+  "full_name",
+  "name",
+  "first_name",
+  "last_name",
+  "phone_number",
+  "whatsapp_number",
+  "phone",
+  "mobile",
+  "email",
+  "work_email",
+  "id",
+  "created_time",
+  "ad_id",
+  "adset_id",
+  "adset_name",
+  "campaign_id",
+  "campaign_name",
+  "form_id",
+  "form_name",
+  "is_organic",
+  "platform",
+  "lead_status",
+  "notes",
+  "service",
+  "source",
+  "corridor",
+  "language",
+]);
+
+function formatFormQuestionLabel(key: string): string {
+  const k = key.toLowerCase();
+  if (k.includes("currently_living") || k === "country") return "Living in";
+  if (k.includes("destination")) return "Destination";
+  if (k.includes("language")) return "Language";
+  if (k.includes("passport") || k.includes("experience")) return "Passport & Exp";
+  if (k.includes("which_job")) return "Role sought";
+  if (k === "current_job") return "Current job";
+  if (k === "current_salary") return "Current salary";
+  return key
+    .replace(/\?+$/, "")
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatFormAnswerValue(val: string): string {
+  const cleaned = val.replaceAll("_", " ").trim();
+  if (!cleaned) return "";
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+export function buildMetaFormNotesAndMessage(
+  entries: { key: string; value: string }[],
+  meta: { campaignName: string; adName?: string; platform?: string; baseNotes?: string }
+): { notes: string; initialMessage: string } {
+  const parts: string[] = [];
+  if (meta.baseNotes?.trim()) parts.push(meta.baseNotes.trim());
+  if (meta.adName?.trim()) parts.push(`Ad/Hook: ${meta.adName.trim()}`);
+
+  const qaLines: string[] = [];
+  for (const { key, value } of entries) {
+    const cleanKey = key.trim().toLowerCase();
+    const cleanVal = formatFormAnswerValue(value);
+    if (!cleanKey || !cleanVal || IGNORED_META_FORM_KEYS.has(cleanKey)) continue;
+    const label = formatFormQuestionLabel(cleanKey);
+    const entry = `${label}: ${cleanVal}`;
+    parts.push(entry);
+    qaLines.push(entry);
+  }
+
+  if (meta.platform?.trim()) {
+    parts.push(`Platform: ${meta.platform.trim().toUpperCase()}`);
+  }
+
+  const notes = parts.join(" | ");
+  const header = meta.adName?.trim()
+    ? `Meta Lead Form (${meta.campaignName} · ${meta.adName.trim()})`
+    : `Meta Lead Form (${meta.campaignName})`;
+  const initialMessage =
+    qaLines.length > 0 ? `${header} — ${qaLines.join(" | ")}` : `${header}.`;
+
+  return { notes, initialMessage };
+}
