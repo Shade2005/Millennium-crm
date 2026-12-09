@@ -8,7 +8,12 @@ import {
   createLeadWithDefaults,
   processDueAutoAssignments,
 } from "@/lib/lead-service";
-import type { LeadSource, ServiceKey } from "@/lib/domain";
+import {
+  isSystemInternalActivity,
+  sanitizeNotesForAdvisor,
+  type LeadSource,
+  type ServiceKey,
+} from "@/lib/domain";
 
 const PHONE_REGEX = /^\+[1-9]\d{6,14}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -90,6 +95,7 @@ export async function GET(req: NextRequest) {
     db
       .select({
         leadId: activities.leadId,
+        advisorId: activities.advisorId,
         body: activities.body,
         type: activities.type,
         createdAt: activities.createdAt,
@@ -130,6 +136,7 @@ export async function GET(req: NextRequest) {
     { count: number; latestBody: string; latestAt: string }
   >();
   for (const act of allActivities) {
+    if (!isAdmin && isSystemInternalActivity(act)) continue;
     const cur = activityMetaMap.get(act.leadId);
     if (!cur) {
       activityMetaMap.set(act.leadId, {
@@ -153,9 +160,10 @@ export async function GET(req: NextRequest) {
         missing: 0,
         expiringSoon: false,
       };
+      const visibleNotes = isAdmin ? l.notes : sanitizeNotesForAdvisor(l.notes);
       const actMeta = activityMetaMap.get(l.id) ?? {
         count: 0,
-        latestBody: l.notes,
+        latestBody: visibleNotes,
         latestAt: l.createdAt.toISOString(),
       };
       const ageMinutes = Math.floor(
@@ -166,6 +174,7 @@ export async function GET(req: NextRequest) {
 
       return {
         ...l,
+        notes: visibleNotes,
         advisor,
         docSummary,
         activityCount: actMeta.count,

@@ -4,7 +4,12 @@ import { z } from "zod";
 import { db } from "@/db";
 import { activities, advisors, leadDocuments, leads } from "@/db/schema";
 import { requireAdmin, requireAuth } from "@/lib/auth";
-import { isClosedStage, isRetainerOrLater } from "@/lib/domain";
+import {
+  isClosedStage,
+  isRetainerOrLater,
+  isSystemInternalActivity,
+  sanitizeNotesForAdvisor,
+} from "@/lib/domain";
 
 const patchLeadSchema = z.object({
   fullName: z.string().min(2).optional(),
@@ -81,11 +86,18 @@ export async function GET(
   ]);
 
   const advisor = advisorRows[0] ?? null;
+  const isAdmin = auth.advisor.role === "admin";
+  const visibleActivities = isAdmin
+    ? timeline
+    : timeline.filter((act) => !isSystemInternalActivity(act));
+  const visibleLead = isAdmin
+    ? { ...lead, advisor }
+    : { ...lead, notes: sanitizeNotesForAdvisor(lead.notes), advisor };
 
   return NextResponse.json({
-    lead: { ...lead, advisor },
+    lead: visibleLead,
     documents: docs,
-    activities: timeline,
+    activities: visibleActivities,
   });
 }
 

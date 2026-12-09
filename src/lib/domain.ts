@@ -530,3 +530,36 @@ export function buildMetaFormNotesAndMessage(
 
   return { notes, initialMessage };
 }
+
+/**
+ * Returns true for system-generated internal/routing/import activity entries
+ * (advisorId === null) that should only be visible to admins.
+ */
+export function isSystemInternalActivity(act: {
+  advisorId: number | null;
+  body?: string | null;
+}): boolean {
+  if (act.advisorId === null) return true;
+  const body = (act.body || "").trim();
+  return /^(Auto-assigned to |45s routing window|Meta Lead Form \(|Submitted Meta Lead Ad|Imported from Meta Lead Form|Lead captured via )/i.test(
+    body
+  );
+}
+
+/**
+ * Strips internal ad/platform tracking tags from lead.notes for non-admin advisors
+ * while preserving client qualification answers (Living in, Destination, Passport, etc.).
+ */
+export function sanitizeNotesForAdvisor(notes?: string | null): string {
+  if (!notes?.trim()) return "";
+  return notes
+    .split(" | ")
+    .map((p) => p.trim())
+    .filter(
+      (p) =>
+        p &&
+        !/^Ad\/Hook:/i.test(p) &&
+        !/^Platform:/i.test(p)
+    )
+    .join(" | ");
+}
