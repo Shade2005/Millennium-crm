@@ -47,10 +47,34 @@ function pickField(fields: MetaFieldData[], candidates: string[]): string {
   return "";
 }
 
+function pickLanguageField(fields: MetaFieldData[]): string {
+  const exact = pickField(fields, [
+    "preferred_language_for_your_advisor_call",
+    "preffered_language",
+    "preferred_language",
+    "language",
+  ]);
+  if (exact) return exact;
+
+  const partial = fields.find(
+    (f) => f.name?.toLowerCase().includes("language") && f.values?.[0]
+  );
+  return partial?.values?.[0]?.trim() || "";
+}
+
 function normalizeLanguage(raw: string): string {
-  const cleaned = raw.trim();
+  const cleaned = raw.trim().toLowerCase();
   if (!cleaned) return "";
-  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1).toLowerCase();
+  if (cleaned.includes("malayalam")) return "Malayalam";
+  if (cleaned.includes("tamil")) return "Tamil";
+  if (cleaned.includes("nepali")) return "Nepali";
+  if (cleaned.includes("filipino") || cleaned.includes("tagalog")) return "Filipino";
+  if (cleaned.includes("punjabi")) return "Punjabi";
+  if (cleaned.includes("gujarati")) return "Gujarati";
+  if (cleaned.includes("hindi")) return "Hindi";
+  if (cleaned.includes("sinhala") || cleaned.includes("shingla")) return "Sinhala";
+  if (cleaned.includes("arabic")) return "Arabic";
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
 
 const MAIN_PAGE_ID = "1319571181237096";
@@ -157,11 +181,7 @@ export async function POST(req: NextRequest) {
               "mobile",
             ]) || "+971500000000";
           const email = pickField(fieldData, ["email", "work_email"]);
-          const rawLang = pickField(fieldData, [
-            "preffered_language",
-            "preferred_language",
-            "language",
-          ]);
+          const rawLang = pickLanguageField(fieldData);
           const language =
             normalizeLanguage(rawLang) || inferLanguageFromCampaign(campaignName);
 
