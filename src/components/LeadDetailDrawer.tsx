@@ -1083,6 +1083,28 @@ export function LeadDetailDrawer({
                   </div>
                 </div>
 
+                {lead.notes?.trim() && (
+                  <div className="space-y-1.5 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3">
+                    <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                      Form / Lead details
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {lead.notes
+                        .split(" | ")
+                        .map((part) => part.trim())
+                        .filter(Boolean)
+                        .map((part, idx) => (
+                          <span
+                            key={idx}
+                            className="inline-flex items-center rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 text-[12px] text-[var(--text-primary)]"
+                          >
+                            {part}
+                          </span>
+                        ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* Log activity */}
                 <div className="space-y-2 border-t border-[var(--border-hairline)] pt-4">
                   <label htmlFor="case-note-input" className="block text-[13px] font-medium">
