@@ -4,6 +4,7 @@ import { and, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { advisors, leads } from "@/db/schema";
+import { getAwayAdvisorIds, setAdvisorOnDuty } from "@/lib/advisor-availability";
 import { requireAdmin, revokeAllSessionsForAdvisor } from "@/lib/auth";
 
 const updateAdvisorSchema = z.object({
@@ -18,6 +19,7 @@ const updateAdvisorSchema = z.object({
     .min(1)
     .optional(),
   active: z.boolean().optional(),
+  onDuty: z.boolean().optional(),
 });
 
 export async function PATCH(
@@ -95,28 +97,55 @@ export async function PATCH(
     updates.passwordHash = await bcrypt.hash(data.password, 10);
   }
 
-  const [updated] = await db
-    .update(advisors)
-    .set(updates)
-    .where(eq(advisors.id, targetId))
-    .returning({
-      id: advisors.id,
-      name: advisors.name,
-      email: advisors.email,
-      role: advisors.role,
-      title: advisors.title,
-      languages: advisors.languages,
-      services: advisors.services,
-      avatarColor: advisors.avatarColor,
-      active: advisors.active,
-    });
+  let updated = {
+    id: existing.id,
+    name: existing.name,
+    email: existing.email,
+    role: existing.role,
+    title: existing.title,
+    languages: existing.languages,
+    services: existing.services,
+    avatarColor: existing.avatarColor,
+    active: existing.active,
+  };
+
+  if (Object.keys(updates).length > 0) {
+    const [row] = await db
+      .update(advisors)
+      .set(updates)
+      .where(eq(advisors.id, targetId))
+      .returning({
+        id: advisors.id,
+        name: advisors.name,
+        email: advisors.email,
+        role: advisors.role,
+        title: advisors.title,
+        languages: advisors.languages,
+        services: advisors.services,
+        avatarColor: advisors.avatarColor,
+        active: advisors.active,
+      });
+    if (row) updated = row;
+  }
+
+  let awayIds: Set<number>;
+  if (data.onDuty !== undefined) {
+    awayIds = await setAdvisorOnDuty(targetId, data.onDuty);
+  } else {
+    awayIds = await getAwayAdvisorIds();
+  }
 
   // If deactivated or password reset, invalidate active sessions for security
   if (data.active === false || data.password !== undefined) {
     await revokeAllSessionsForAdvisor(targetId);
   }
 
-  return NextResponse.json({ advisor: updated });
+  return NextResponse.json({
+    advisor: {
+      ...updated,
+      onDuty: !awayIds.has(targetId),
+    },
+  });
 }
 
 export async function DELETE(

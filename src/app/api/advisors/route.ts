@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { advisors } from "@/db/schema";
+import { getAwayAdvisorIds } from "@/lib/advisor-availability";
 import { requireAdmin, requireAuth } from "@/lib/auth";
 
 const AVATAR_PALETTE = [
@@ -36,31 +37,39 @@ export async function GET(req: NextRequest) {
     auth.advisor.role === "admin" &&
     req.nextUrl.searchParams.get("includeInactive") === "true";
 
-  const rows = await db
-    .select({
-      id: advisors.id,
-      name: advisors.name,
-      email: advisors.email,
-      role: advisors.role,
-      title: advisors.title,
-      languages: advisors.languages,
-      services: advisors.services,
-      avatarColor: advisors.avatarColor,
-      active: advisors.active,
-      createdAt: advisors.createdAt,
-    })
-    .from(advisors)
-    .where(includeInactive ? undefined : eq(advisors.active, true))
-    .orderBy(advisors.id);
+  const [rows, awayIds] = await Promise.all([
+    db
+      .select({
+        id: advisors.id,
+        name: advisors.name,
+        email: advisors.email,
+        role: advisors.role,
+        title: advisors.title,
+        languages: advisors.languages,
+        services: advisors.services,
+        avatarColor: advisors.avatarColor,
+        active: advisors.active,
+        createdAt: advisors.createdAt,
+      })
+      .from(advisors)
+      .where(includeInactive ? undefined : eq(advisors.active, true))
+      .orderBy(advisors.id),
+    getAwayAdvisorIds(),
+  ]);
+
+  const enriched = rows.map((r) => ({
+    ...r,
+    onDuty: !awayIds.has(r.id),
+  }));
 
   // Non-admins only receive their own advisor record
   if (auth.advisor.role !== "admin") {
     return NextResponse.json({
-      advisors: rows.filter((r) => r.id === auth.advisor.id),
+      advisors: enriched.filter((r) => r.id === auth.advisor.id),
     });
   }
 
-  return NextResponse.json({ advisors: rows });
+  return NextResponse.json({ advisors: enriched });
 }
 
 export async function POST(req: NextRequest) {

@@ -38,6 +38,45 @@ function initials(name: string): string {
     .join("");
 }
 
+function isSameLocalDay(iso: string, nowMs: number): boolean {
+  if (!nowMs) return false;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return false;
+  const now = new Date(nowMs);
+  return (
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  );
+}
+
+function formatArrivalAge(iso: string, nowMs: number): string {
+  if (!nowMs) return "";
+  const created = new Date(iso);
+  if (Number.isNaN(created.getTime())) return "";
+  const diffMs = Math.max(0, nowMs - created.getTime());
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 1) return "Just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days === 1) return "Yesterday";
+  if (days < 7) return `${days}d ago`;
+  return created.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function formatExactTimestamp(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 interface PendingLeadRow {
   id: number;
   fullName: string;
@@ -76,7 +115,10 @@ export default function AssignLeadsPage() {
   const [advisorFilter, setAdvisorFilter] = useState<string>("ALL");
   const [serviceFilter, setServiceFilter] = useState<ServiceKey | "ALL">("ALL");
   const [stageFilter, setStageFilter] = useState<string>("ALL");
+  const [timeFilter, setTimeFilter] = useState<"ALL" | "TODAY" | "24H" | "7D">("ALL");
+  const [sortBy, setSortBy] = useState<"QUEUE" | "NEWEST">("QUEUE");
   const [search, setSearch] = useState("");
+  const [togglingPresenceId, setTogglingPresenceId] = useState<number | null>(null);
 
   // Bulk selection & drag state
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -179,9 +221,19 @@ export default function AssignLeadsPage() {
     [advisors]
   );
 
+  const awayAdvisorIds = useMemo(
+    () => new Set(salesAdvisors.filter((a) => a.onDuty === false).map((a) => a.id)),
+    [salesAdvisors]
+  );
+
   const visibleLeads = useMemo(
     () => leads.filter((l) => !hiddenLeadIds.has(l.id)),
     [leads, hiddenLeadIds]
+  );
+
+  const todayLeadCount = useMemo(
+    () => visibleLeads.filter((l) => isSameLocalDay(l.createdAt, nowMs)).length,
+    [visibleLeads, nowMs]
   );
 
   const advisorCounts = useMemo(() => {
@@ -200,7 +252,7 @@ export default function AssignLeadsPage() {
   }, [visibleLeads]);
 
   const filteredLeads = useMemo(() => {
-    return visibleLeads.filter((l) => {
+    const list = visibleLeads.filter((l) => {
       if (advisorFilter === "UNASSIGNED" && l.assignedAdvisorId !== null) {
         return false;
       }
@@ -213,6 +265,21 @@ export default function AssignLeadsPage() {
       }
       if (serviceFilter !== "ALL" && l.service !== serviceFilter) return false;
       if (stageFilter !== "ALL" && l.stage !== stageFilter) return false;
+      if (timeFilter === "TODAY" && nowMs > 0 && !isSameLocalDay(l.createdAt, nowMs)) {
+        return false;
+      }
+      if (timeFilter === "24H" && nowMs > 0) {
+        const createdMs = new Date(l.createdAt).getTime();
+        if (Number.isNaN(createdMs) || nowMs - createdMs > 24 * 3600_000) {
+          return false;
+        }
+      }
+      if (timeFilter === "7D" && nowMs > 0) {
+        const createdMs = new Date(l.createdAt).getTime();
+        if (Number.isNaN(createdMs) || nowMs - createdMs > 7 * 24 * 3600_000) {
+          return false;
+        }
+      }
       if (search.trim()) {
         const q = search.toLowerCase();
         const hay =
@@ -221,7 +288,25 @@ export default function AssignLeadsPage() {
       }
       return true;
     });
-  }, [visibleLeads, advisorFilter, serviceFilter, stageFilter, search]);
+
+    if (sortBy === "NEWEST") {
+      return [...list].sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+    }
+
+    return list;
+  }, [
+    visibleLeads,
+    advisorFilter,
+    serviceFilter,
+    stageFilter,
+    timeFilter,
+    sortBy,
+    search,
+    nowMs,
+  ]);
 
   const allFilteredSelected =
     filteredLeads.length > 0 &&
@@ -328,15 +413,58 @@ export default function AssignLeadsPage() {
     }
   }
 
+  async function toggleAdvisorPresence(adv: AdvisorDTO) {
+    const nextOnDuty = adv.onDuty === false;
+    setTogglingPresenceId(adv.id);
+    setAdvisors((cur) =>
+      cur.map((a) => (a.id === adv.id ? { ...a, onDuty: nextOnDuty } : a))
+    );
+    try {
+      const res = await fetch(`/api/advisors/${adv.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ onDuty: nextOnDuty }),
+      });
+      if (!res.ok) {
+        setAdvisors((cur) =>
+          cur.map((a) => (a.id === adv.id ? { ...a, onDuty: !nextOnDuty } : a))
+        );
+        toast({ message: "Could not update advisor status", tone: "danger" });
+        return;
+      }
+      toast({
+        message: nextOnDuty
+          ? `${adv.name} marked Present — receiving auto-assign leads`
+          : `${adv.name} marked Away — skipped by auto-assign`,
+        tone: "success",
+      });
+    } catch {
+      setAdvisors((cur) =>
+        cur.map((a) => (a.id === adv.id ? { ...a, onDuty: !nextOnDuty } : a))
+      );
+      toast({ message: "Network error updating status", tone: "danger" });
+    } finally {
+      setTogglingPresenceId(null);
+    }
+  }
+
   async function handleEvenDistribute() {
     const ids = Array.from(selectedIds);
-    if (ids.length === 0 || salesAdvisors.length === 0) return;
+    const presentAdvisors = salesAdvisors.filter((a) => a.onDuty !== false);
+    if (ids.length === 0) return;
+    if (presentAdvisors.length === 0) {
+      toast({
+        message: "No advisors are marked Present. Mark at least one Present first.",
+        tone: "danger",
+      });
+      return;
+    }
     setBulkWorking(true);
     try {
-      // Group selected IDs round-robin across active sales advisors
+      // Group selected IDs round-robin across present sales advisors
       const buckets = new Map<number, number[]>();
       ids.forEach((id, idx) => {
-        const adv = salesAdvisors[idx % salesAdvisors.length];
+        const adv = presentAdvisors[idx % presentAdvisors.length];
         const list = buckets.get(adv.id) ?? [];
         list.push(id);
         buckets.set(adv.id, list);
@@ -356,7 +484,7 @@ export default function AssignLeadsPage() {
       );
 
       toast({
-        message: `Distributed ${ids.length} lead(s) evenly across ${salesAdvisors.length} advisor(s)`,
+        message: `Distributed ${ids.length} lead(s) evenly across ${presentAdvisors.length} present advisor(s)`,
         tone: "success",
       });
       setSelectedIds(new Set());
@@ -727,13 +855,21 @@ export default function AssignLeadsPage() {
             const key = String(adv.id);
             const active = advisorFilter === key;
             const isDropTarget = dragOverAdvisorKey === key;
+            const isAway = adv.onDuty === false;
             const count = advisorCounts.byId.get(adv.id) ?? 0;
 
             return (
-              <button
+              <div
                 key={adv.id}
-                type="button"
+                role="button"
+                tabIndex={0}
                 onClick={() => setAdvisorFilter(active ? "ALL" : key)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setAdvisorFilter(active ? "ALL" : key);
+                  }
+                }}
                 onDragOver={(e) => {
                   e.preventDefault();
                   setDragOverAdvisorKey(key);
@@ -746,29 +882,58 @@ export default function AssignLeadsPage() {
                     setDraggingLeadId(null);
                   }
                 }}
-                className={`rounded-xl border p-3.5 text-left transition-all duration-150 ${
+                className={`cursor-pointer select-none rounded-xl border p-3.5 text-left transition-all duration-150 ${
                   isDropTarget
                     ? "border-dashed border-[var(--brand-blue)] bg-[var(--brand-blue-soft)] ring-2 ring-[var(--brand-blue)]/25"
                     : active
                     ? "border-[var(--brand-blue)] bg-[var(--brand-blue-soft)] text-[var(--brand-blue)]"
+                    : isAway
+                    ? "border-dashed border-[var(--border-hairline)] bg-[var(--bg-subtle)]/75 opacity-75 hover:border-[var(--border-strong)] hover:opacity-100"
                     : "border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
                 }`}
               >
-                <div className="flex items-center gap-2">
-                  <span
-                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-medium text-white"
-                    style={{ backgroundColor: adv.avatarColor }}
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-medium text-white"
+                      style={{ backgroundColor: adv.avatarColor }}
+                    >
+                      {initials(adv.name)}
+                    </span>
+                    <span className="truncate text-[13px] font-medium">
+                      {adv.name}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={togglingPresenceId === adv.id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleAdvisorPresence(adv);
+                    }}
+                    title={
+                      isAway
+                        ? "Away — skipped by auto-assign. Click to mark Present"
+                        : "Present — receiving auto-assign leads. Click to mark Away"
+                    }
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium transition-colors disabled:opacity-50 ${
+                      isAway
+                        ? "border-amber-300/80 bg-amber-50 text-amber-700 hover:bg-amber-100"
+                        : "border-emerald-300/80 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                    }`}
                   >
-                    {initials(adv.name)}
-                  </span>
-                  <span className="truncate text-[13px] font-medium">
-                    {adv.name}
-                  </span>
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        isAway ? "bg-amber-500" : "bg-emerald-500"
+                      }`}
+                    />
+                    {isAway ? "Away" : "In"}
+                  </button>
                 </div>
                 <div className="tabular-nums mt-1.5 text-[22px] font-semibold">
                   {count}
                 </div>
-              </button>
+              </div>
             );
           })}
           </div>
@@ -811,6 +976,48 @@ export default function AssignLeadsPage() {
               options={[
                 { value: "ALL", label: "All stages" },
                 ...UNIFIED_STAGES.map((st) => ({ value: st, label: st })),
+              ]}
+            />
+
+            <div
+              role="group"
+              aria-label="Filter by arrival time"
+              className="inline-flex h-9 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0.5 text-[12px]"
+            >
+              {(
+                [
+                  { value: "ALL", label: "All time" },
+                  {
+                    value: "TODAY",
+                    label: todayLeadCount > 0 ? `Today (${todayLeadCount})` : "Today",
+                  },
+                  { value: "24H", label: "24h" },
+                  { value: "7D", label: "7d" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setTimeFilter(opt.value)}
+                  className={`h-full rounded-md px-2.5 font-medium transition-colors ${
+                    timeFilter === opt.value
+                      ? "bg-[var(--bg-obsidian)] text-white"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <SelectDropdown
+              value={sortBy}
+              onChange={(val) => setSortBy(val as "QUEUE" | "NEWEST")}
+              ariaLabel="Sort leads"
+              size="md"
+              options={[
+                { value: "QUEUE", label: "Queue order" },
+                { value: "NEWEST", label: "Newest first" },
               ]}
             />
           </div>
@@ -914,6 +1121,11 @@ export default function AssignLeadsPage() {
               {filteredLeads.map((l, idx) => {
                 const isChecked = selectedIds.has(l.id);
                 const isRowDropTarget = dragOverRowId === l.id && draggingLeadId !== l.id;
+                const isToday = isSameLocalDay(l.createdAt, nowMs);
+                const arrivalAge = formatArrivalAge(l.createdAt, nowMs);
+                const assignedToAway =
+                  l.assignedAdvisorId !== null &&
+                  awayAdvisorIds.has(l.assignedAdvisorId);
                 const autoAssignSecLeft =
                   !l.assignedAdvisorId && l.autoAssignAt && nowMs > 0
                     ? Math.max(
@@ -998,6 +1210,25 @@ export default function AssignLeadsPage() {
                           <span className="rounded-md border border-[var(--border-hairline)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
                             {l.stage}
                           </span>
+                          {isToday && (
+                            <span className="rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                              Today
+                            </span>
+                          )}
+                          {arrivalAge && (
+                            <span
+                              title={`Arrived ${formatExactTimestamp(l.createdAt)}`}
+                              className="tabular-nums inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]"
+                            >
+                              <Clock className="h-3 w-3" strokeWidth={1.6} />
+                              {arrivalAge}
+                            </span>
+                          )}
+                          {assignedToAway && (
+                            <span className="rounded-full border border-amber-300/80 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700">
+                              Advisor Away
+                            </span>
+                          )}
                           {autoAssignSecLeft !== null && (
                             <span className="tabular-nums inline-flex items-center gap-1 rounded-full bg-[var(--brand-blue-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--brand-blue)]">
                               <Clock className="h-3 w-3" strokeWidth={1.75} />
@@ -1037,7 +1268,7 @@ export default function AssignLeadsPage() {
                           { value: "", label: "Unassigned" },
                           ...salesAdvisors.map((a) => ({
                             value: String(a.id),
-                            label: a.name,
+                            label: a.onDuty === false ? `${a.name} (Away)` : a.name,
                             dotColor: a.avatarColor,
                           })),
                         ]}

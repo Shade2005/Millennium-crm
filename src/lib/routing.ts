@@ -1,6 +1,7 @@
 import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { advisors, leads, routingRules } from "@/db/schema";
+import { getAwayAdvisorIds } from "@/lib/advisor-availability";
 import type { ServiceKey } from "@/lib/domain";
 
 /**
@@ -15,11 +16,20 @@ export async function assignAdvisorForLead(
   service: ServiceKey,
   language: string
 ): Promise<number | null> {
-  const rules = await db
-    .select()
-    .from(routingRules)
-    .where(eq(routingRules.active, true))
-    .orderBy(desc(routingRules.priority), routingRules.id);
+  const [rawRules, activeAdvisors, awayIds] = await Promise.all([
+    db
+      .select()
+      .from(routingRules)
+      .where(eq(routingRules.active, true))
+      .orderBy(desc(routingRules.priority), routingRules.id),
+    db.select().from(advisors).where(eq(advisors.active, true)),
+    getAwayAdvisorIds(),
+  ]);
+
+  const presentAdvisorIds = new Set(
+    activeAdvisors.filter((a) => !awayIds.has(a.id)).map((a) => a.id)
+  );
+  const rules = rawRules.filter((r) => presentAdvisorIds.has(r.advisorId));
 
   const normalizedLang = language.trim().toLowerCase();
 
@@ -47,12 +57,7 @@ export async function assignAdvisorForLead(
   );
   if (catchAll) return catchAll.advisorId;
 
-  // Fallback: least-loaded active advisor who handles this service
-  const activeAdvisors = await db
-    .select()
-    .from(advisors)
-    .where(eq(advisors.active, true));
-
+  // Fallback: least-loaded active & present advisor who handles this service
   const openCounts = await db
     .select({
       advisorId: leads.assignedAdvisorId,
@@ -67,7 +72,9 @@ export async function assignAdvisorForLead(
     if (row.advisorId) countMap.set(row.advisorId, row.count);
   }
 
-  const salesOnly = activeAdvisors.filter((a) => a.role !== "admin");
+  const salesOnly = activeAdvisors.filter(
+    (a) => a.role !== "admin" && !awayIds.has(a.id)
+  );
   if (salesOnly.length === 0) return null;
 
   const byService = salesOnly.filter((a) => a.services.includes(service));

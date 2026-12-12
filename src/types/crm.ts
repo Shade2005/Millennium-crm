@@ -16,6 +16,7 @@ export interface AdvisorDTO {
   services: ServiceKey[];
   avatarColor: string;
   active?: boolean;
+  onDuty?: boolean;
 }
 
 export interface LeadSummaryDTO {
