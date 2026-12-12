@@ -677,7 +677,8 @@ export default function AssignLeadsPage() {
         )}
 
         {/* Advisor Drop-Target Strip */}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="sticky top-0 z-20 -mx-6 -my-3 border-b border-[var(--border-hairline)]/70 bg-[var(--bg-canvas)]/95 px-6 py-3 backdrop-blur-sm">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <button
             type="button"
             onClick={() => setAdvisorFilter("ALL")}
@@ -770,6 +771,7 @@ export default function AssignLeadsPage() {
               </button>
             );
           })}
+          </div>
         </div>
 
         {/* Filter & Bulk Action Toolbar */}
