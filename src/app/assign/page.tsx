@@ -116,7 +116,7 @@ export default function AssignLeadsPage() {
   const [serviceFilter, setServiceFilter] = useState<ServiceKey | "ALL">("ALL");
   const [stageFilter, setStageFilter] = useState<string>("ALL");
   const [timeFilter, setTimeFilter] = useState<"ALL" | "TODAY" | "24H" | "7D">("ALL");
-  const [sortBy, setSortBy] = useState<"QUEUE" | "NEWEST">("QUEUE");
+  const [sortBy, setSortBy] = useState<"QUEUE" | "NEWEST">("NEWEST");
   const [search, setSearch] = useState("");
   const [togglingPresenceId, setTogglingPresenceId] = useState<number | null>(null);
 
@@ -236,33 +236,9 @@ export default function AssignLeadsPage() {
     [visibleLeads, nowMs]
   );
 
-  const advisorCounts = useMemo(() => {
-    let unassigned = 0;
-    let unassignedManual = 0;
-    const byId = new Map<number, number>();
-    for (const l of visibleLeads) {
-      if (!l.assignedAdvisorId) {
-        unassigned += 1;
-        if (!l.autoAssignAt) unassignedManual += 1;
-      } else {
-        byId.set(l.assignedAdvisorId, (byId.get(l.assignedAdvisorId) ?? 0) + 1);
-      }
-    }
-    return { unassigned, unassignedManual, byId };
-  }, [visibleLeads]);
-
-  const filteredLeads = useMemo(() => {
-    const list = visibleLeads.filter((l) => {
-      if (advisorFilter === "UNASSIGNED" && l.assignedAdvisorId !== null) {
-        return false;
-      }
-      if (
-        advisorFilter !== "ALL" &&
-        advisorFilter !== "UNASSIGNED" &&
-        String(l.assignedAdvisorId) !== advisorFilter
-      ) {
-        return false;
-      }
+  // Leads matching all filters except advisorFilter (so top cards reflect active stage/time/service filters)
+  const baseFilteredLeads = useMemo(() => {
+    return visibleLeads.filter((l) => {
       if (serviceFilter !== "ALL" && l.service !== serviceFilter) return false;
       if (stageFilter !== "ALL" && l.stage !== stageFilter) return false;
       if (timeFilter === "TODAY" && nowMs > 0 && !isSameLocalDay(l.createdAt, nowMs)) {
@@ -288,6 +264,66 @@ export default function AssignLeadsPage() {
       }
       return true;
     });
+  }, [visibleLeads, serviceFilter, stageFilter, timeFilter, search, nowMs]);
+
+  const advisorCounts = useMemo(() => {
+    let unassigned = 0;
+    let unassignedManual = 0;
+    const byId = new Map<number, number>();
+    for (const l of baseFilteredLeads) {
+      if (!l.assignedAdvisorId) {
+        unassigned += 1;
+      } else {
+        byId.set(l.assignedAdvisorId, (byId.get(l.assignedAdvisorId) ?? 0) + 1);
+      }
+    }
+
+    let totalUnassigned = 0;
+    const totalById = new Map<number, number>();
+    let todayUnassigned = 0;
+    const todayById = new Map<number, number>();
+
+    for (const l of visibleLeads) {
+      const isToday = nowMs > 0 && isSameLocalDay(l.createdAt, nowMs);
+      if (!l.assignedAdvisorId) {
+        totalUnassigned += 1;
+        if (!l.autoAssignAt) unassignedManual += 1;
+        if (isToday) todayUnassigned += 1;
+      } else {
+        totalById.set(l.assignedAdvisorId, (totalById.get(l.assignedAdvisorId) ?? 0) + 1);
+        if (isToday) {
+          todayById.set(l.assignedAdvisorId, (todayById.get(l.assignedAdvisorId) ?? 0) + 1);
+        }
+      }
+    }
+
+    return {
+      total: baseFilteredLeads.length,
+      unassigned,
+      unassignedManual,
+      byId,
+      totalAll: visibleLeads.length,
+      totalUnassigned,
+      totalById,
+      todayUnassigned,
+      todayById,
+    };
+  }, [baseFilteredLeads, visibleLeads, nowMs]);
+
+  const filteredLeads = useMemo(() => {
+    const list = baseFilteredLeads.filter((l) => {
+      if (advisorFilter === "UNASSIGNED" && l.assignedAdvisorId !== null) {
+        return false;
+      }
+      if (
+        advisorFilter !== "ALL" &&
+        advisorFilter !== "UNASSIGNED" &&
+        String(l.assignedAdvisorId) !== advisorFilter
+      ) {
+        return false;
+      }
+      return true;
+    });
 
     if (sortBy === "NEWEST") {
       return [...list].sort(
@@ -297,16 +333,7 @@ export default function AssignLeadsPage() {
     }
 
     return list;
-  }, [
-    visibleLeads,
-    advisorFilter,
-    serviceFilter,
-    stageFilter,
-    timeFilter,
-    sortBy,
-    search,
-    nowMs,
-  ]);
+  }, [baseFilteredLeads, advisorFilter, sortBy]);
 
   const allFilteredSelected =
     filteredLeads.length > 0 &&
@@ -705,6 +732,29 @@ export default function AssignLeadsPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const isTodayNew =
+                  timeFilter === "TODAY" && stageFilter === "New Lead";
+                if (isTodayNew) {
+                  setTimeFilter("ALL");
+                  setStageFilter("ALL");
+                } else {
+                  setTimeFilter("TODAY");
+                  setStageFilter("New Lead");
+                  setSortBy("NEWEST");
+                }
+              }}
+              className={`inline-flex h-10 items-center gap-2 rounded-xl border px-4 text-[13px] font-medium transition-colors ${
+                timeFilter === "TODAY" && stageFilter === "New Lead"
+                  ? "border-emerald-600 bg-emerald-600 text-white"
+                  : "border-emerald-300/80 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+              }`}
+            >
+              <Clock className="h-4 w-4" strokeWidth={1.6} />
+              <span>Today&apos;s New ({todayLeadCount})</span>
+            </button>
             {advisorCounts.unassignedManual > 0 && (
               <button
                 type="button"
@@ -816,9 +866,22 @@ export default function AssignLeadsPage() {
                 : "border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
             }`}
           >
-            <div className="text-[12px] font-medium opacity-80">All leads</div>
-            <div className="tabular-nums mt-1 text-[22px] font-semibold">
-              {visibleLeads.length}
+            <div className="text-[12px] font-medium opacity-80">
+              {timeFilter === "TODAY" ? "Today's leads" : "All leads"}
+            </div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="tabular-nums text-[22px] font-semibold">
+                {advisorCounts.total}
+              </span>
+              {timeFilter !== "TODAY" && todayLeadCount > 0 ? (
+                <span className="tabular-nums text-[11px] font-medium text-emerald-700">
+                  +{todayLeadCount} today
+                </span>
+              ) : advisorCounts.total !== advisorCounts.totalAll ? (
+                <span className="tabular-nums text-[11px] opacity-65">
+                  of {advisorCounts.totalAll}
+                </span>
+              ) : null}
             </div>
           </button>
 
@@ -846,8 +909,19 @@ export default function AssignLeadsPage() {
             }`}
           >
             <div className="text-[12px] font-medium opacity-80">Unassigned</div>
-            <div className="tabular-nums mt-1 text-[22px] font-semibold">
-              {advisorCounts.unassigned}
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="tabular-nums text-[22px] font-semibold">
+                {advisorCounts.unassigned}
+              </span>
+              {timeFilter !== "TODAY" && advisorCounts.todayUnassigned > 0 ? (
+                <span className="tabular-nums text-[11px] font-medium text-emerald-700">
+                  +{advisorCounts.todayUnassigned} today
+                </span>
+              ) : advisorCounts.unassigned !== advisorCounts.totalUnassigned ? (
+                <span className="tabular-nums text-[11px] opacity-65">
+                  of {advisorCounts.totalUnassigned}
+                </span>
+              ) : null}
             </div>
           </button>
 
@@ -857,6 +931,8 @@ export default function AssignLeadsPage() {
             const isDropTarget = dragOverAdvisorKey === key;
             const isAway = adv.onDuty === false;
             const count = advisorCounts.byId.get(adv.id) ?? 0;
+            const totalCount = advisorCounts.totalById.get(adv.id) ?? 0;
+            const todayCount = advisorCounts.todayById.get(adv.id) ?? 0;
 
             return (
               <div
@@ -930,8 +1006,19 @@ export default function AssignLeadsPage() {
                     {isAway ? "Away" : "In"}
                   </button>
                 </div>
-                <div className="tabular-nums mt-1.5 text-[22px] font-semibold">
-                  {count}
+                <div className="mt-1.5 flex items-baseline gap-2">
+                  <span className="tabular-nums text-[22px] font-semibold">
+                    {count}
+                  </span>
+                  {timeFilter !== "TODAY" && todayCount > 0 ? (
+                    <span className="tabular-nums text-[11px] font-medium text-emerald-700">
+                      +{todayCount} today
+                    </span>
+                  ) : count !== totalCount ? (
+                    <span className="tabular-nums text-[11px] opacity-65">
+                      of {totalCount}
+                    </span>
+                  ) : null}
                 </div>
               </div>
             );
