@@ -942,7 +942,7 @@ export default function AssignLeadsPage() {
         )}
 
         {/* Advisor Drop-Target Strip */}
-        <div className="sticky top-0 z-20 -mx-6 -my-3 border-b border-[var(--border-hairline)]/70 bg-[var(--bg-canvas)]/95 px-6 py-3 backdrop-blur-sm">
+        <div className="sticky top-0 z-20 -mx-6 border-b border-[var(--border-hairline)]/70 bg-[var(--bg-canvas)]/95 px-6 pt-1 pb-3 backdrop-blur-sm">
           {salesAdvisors.length > 0 && (
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px]">
               <div className="flex flex-wrap items-center gap-2">
