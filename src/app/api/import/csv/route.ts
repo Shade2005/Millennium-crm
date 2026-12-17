@@ -50,6 +50,115 @@ function isMetaLeadFormRow(row: Record<string, string>): boolean {
   return hasLeadCols && !hasCampaignMetricCols;
 }
 
+const KNOWN_HEADER_KEYS = new Set([
+  "fullname",
+  "full_name",
+  "full name",
+  "name",
+  "phone",
+  "phone_number",
+  "whatsapp",
+  "whatsapp_number",
+  "email",
+]);
+
+function hasRecognizedLeadHeaders(fields?: string[]): boolean {
+  if (!fields || fields.length === 0) return false;
+  return fields.some((f) => KNOWN_HEADER_KEYS.has(f.trim().toLowerCase()));
+}
+
+function isKnownLanguageValue(val: string): boolean {
+  const v = val.trim().toLowerCase();
+  return [
+    "english",
+    "malayalam",
+    "hindi",
+    "punjabi",
+    "gujarati",
+    "tamil",
+    "nepali",
+    "filipino",
+    "tagalog",
+    "sinhala",
+    "arabic",
+  ].some((l) => v.includes(l));
+}
+
+function mapHeaderlessRowToRecord(cells: string[]): Record<string, string> | null {
+  const cleaned = cells.map((c) => (c ?? "").trim());
+  if (cleaned.every((c) => !c)) return null;
+
+  const emailIdx = cleaned.findIndex((c) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c));
+  const phoneIndices: number[] = [];
+  cleaned.forEach((c, idx) => {
+    const digits = c.replace(/^p:/i, "").replace(/[\s\-()]/g, "");
+    if (/^\+?\d{8,15}$/.test(digits)) {
+      phoneIndices.push(idx);
+    }
+  });
+
+  if (phoneIndices.length === 0) return null;
+
+  const primaryPhoneIdx =
+    phoneIndices.find((idx) => /^p:/i.test(cleaned[idx]) || cleaned[idx].startsWith("+")) ??
+    phoneIndices[0];
+  const secondaryPhoneIdx = phoneIndices.find((idx) => idx !== primaryPhoneIdx);
+
+  const phone = normalizePhone(cleaned[primaryPhoneIdx]);
+  const whatsapp = secondaryPhoneIdx !== undefined ? normalizePhone(cleaned[secondaryPhoneIdx]) : phone;
+  const email = emailIdx >= 0 ? cleaned[emailIdx] : "";
+
+  const langIdx = cleaned.findIndex((c) => isKnownLanguageValue(c));
+  const language = langIdx >= 0 ? cleaned[langIdx] : "";
+
+  // Name is typically right before the primary phone column in headerless Meta/sheet exports
+  let nameIdx = -1;
+  if (primaryPhoneIdx > 0 && cleaned[primaryPhoneIdx - 1]) {
+    nameIdx = primaryPhoneIdx - 1;
+  } else {
+    nameIdx = cleaned.findIndex(
+      (c, idx) =>
+        c &&
+        idx !== primaryPhoneIdx &&
+        idx !== secondaryPhoneIdx &&
+        idx !== emailIdx &&
+        idx !== langIdx &&
+        !/^[A-Z]{2}$/.test(c)
+    );
+  }
+
+  let fullName = nameIdx >= 0 ? cleaned[nameIdx] : "";
+  if (!fullName || /^[?\W_]+$/.test(fullName)) {
+    fullName = email ? email.split("@")[0] : "CSV Lead";
+  }
+
+  const usedIndices = new Set(
+    [primaryPhoneIdx, secondaryPhoneIdx, emailIdx, langIdx, nameIdx].filter(
+      (i): i is number => i !== undefined && i >= 0
+    )
+  );
+  const extras = cleaned.filter((c, idx) => c && !usedIndices.has(idx));
+  const countryCode = extras.find((c) => /^[A-Z]{2}$/.test(c)) || "";
+  const noteParts = extras.filter((c) => c !== countryCode);
+  const jobHint = noteParts[0] || "";
+
+  return {
+    full_name: fullName,
+    phone_number: phone,
+    whatsapp_number: whatsapp,
+    email,
+    language,
+    country: countryCode,
+    "which_job_are_you_looking_for?": jobHint,
+    notes: [
+      ...noteParts.map((p) => p.replace(/_/g, " ")),
+      countryCode ? `Country: ${countryCode}` : "",
+    ]
+      .filter(Boolean)
+      .join(" | "),
+  };
+}
+
 export async function POST(req: NextRequest) {
   const auth = await requireAdmin();
   if (auth.error) return auth.error;
@@ -159,8 +268,19 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Leads CSV import (supports standard lead CSVs and Meta Lead Ads form exports)
-    for (const row of parsed.data) {
+    // Leads CSV import (supports headered CSVs, Meta Lead Ads exports, and headerless CSVs)
+    let leadRows = parsed.data;
+    if (!hasRecognizedLeadHeaders(parsed.meta.fields)) {
+      const rawParsed = Papa.parse<string[]>(csvText, {
+        header: false,
+        skipEmptyLines: true,
+      });
+      leadRows = rawParsed.data
+        .map(mapHeaderlessRowToRecord)
+        .filter((r): r is Record<string, string> => r !== null);
+    }
+
+    for (const row of leadRows) {
       const fullName = (
         row.fullName ||
         row.name ||
