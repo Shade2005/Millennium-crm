@@ -184,6 +184,7 @@ export async function POST(req: NextRequest) {
     let updatedCount = 0;
     let skippedStartupCount = 0;
     let skippedZeroSpendCount = 0;
+    let skippedDuplicateCount = 0;
 
     if (mode === "meta_ads") {
       if (parsed.data.length > 0 && isMetaLeadFormRow(parsed.data[0])) {
@@ -374,7 +375,7 @@ export async function POST(req: NextRequest) {
         }
       );
 
-      await createLeadWithDefaults({
+      const created = await createLeadWithDefaults({
         fullName,
         phone,
         whatsapp,
@@ -391,7 +392,11 @@ export async function POST(req: NextRequest) {
         initialMessage:
           row.form_name || row.ad_name ? initialMessage : undefined,
       });
-      importedCount += 1;
+      if (created.isDuplicate) {
+        skippedDuplicateCount += 1;
+      } else {
+        importedCount += 1;
+      }
     }
 
     return NextResponse.json({
@@ -400,6 +405,7 @@ export async function POST(req: NextRequest) {
       updatedCount,
       skippedStartupCount,
       skippedZeroSpendCount,
+      skippedDuplicateCount,
     });
   } catch (error) {
     console.error("CSV import error:", error);

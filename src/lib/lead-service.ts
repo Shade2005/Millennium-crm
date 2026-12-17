@@ -6,6 +6,7 @@ import {
   type LeadSource,
   type ServiceKey,
 } from "@/lib/domain";
+import { hasAnyPresentSalesAdvisor } from "@/lib/advisor-availability";
 import { assignAdvisorForLead } from "@/lib/routing";
 
 export const AUTO_ASSIGN_DELAY_MS = 45 * 1000;
@@ -171,7 +172,52 @@ export async function autoAssignLeadsByIds(
   return assignedCount;
 }
 
+export function normalizePhoneDigits(raw?: string | null): string {
+  if (!raw) return "";
+  return raw.replace(/\D/g, "").replace(/^00/, "");
+}
+
+export async function findDuplicateLead(
+  phone: string,
+  whatsapp?: string,
+  email?: string
+) {
+  const targetDigits = new Set(
+    [normalizePhoneDigits(phone), normalizePhoneDigits(whatsapp)].filter(
+      (d) => d.length >= 7 && d !== "971500000000"
+    )
+  );
+  const targetEmail = (email || "").trim().toLowerCase();
+
+  if (targetDigits.size === 0 && !targetEmail) return null;
+
+  const existing = await db.select().from(leads);
+  for (const row of existing) {
+    const pDigits = normalizePhoneDigits(row.phone);
+    const wDigits = normalizePhoneDigits(row.whatsapp);
+    if (
+      (pDigits && targetDigits.has(pDigits)) ||
+      (wDigits && targetDigits.has(wDigits))
+    ) {
+      return row;
+    }
+    if (targetEmail && row.email && row.email.trim().toLowerCase() === targetEmail) {
+      return row;
+    }
+  }
+  return null;
+}
+
 export async function createLeadWithDefaults(input: CreateLeadInput) {
+  const duplicate = await findDuplicateLead(
+    input.phone,
+    input.whatsapp,
+    input.email
+  );
+  if (duplicate) {
+    return { ...duplicate, isDuplicate: true as const };
+  }
+
   const serviceDef = SERVICES[input.service];
   const language = input.language?.trim() || "English";
   const campaignName = input.campaignName?.trim() || "Direct WhatsApp";
@@ -184,15 +230,20 @@ export async function createLeadWithDefaults(input: CreateLeadInput) {
     .limit(1);
 
   const approvalStatus = input.approvalStatus ?? "APPROVED";
-  // Only automatic Meta webhook leads get the 45s auto-assign timer; manual/CSV leads wait for manual or button-triggered assignment
+  // Only automatic Meta webhook leads get the 45s auto-assign timer; if everyone is Away (e.g. after 6 PM), leave Unassigned immediately
   const hasExplicitAdvisor = input.assignedAdvisorId !== undefined;
   const assignedAdvisorId = hasExplicitAdvisor ? input.assignedAdvisorId : null;
-  const autoAssignAt =
+  let autoAssignAt: Date | null = null;
+  if (
     !hasExplicitAdvisor &&
     approvalStatus === "APPROVED" &&
     input.enableAutoAssignTimer === true
-      ? new Date(Date.now() + AUTO_ASSIGN_DELAY_MS)
-      : null;
+  ) {
+    const anyPresent = await hasAnyPresentSalesAdvisor();
+    if (anyPresent) {
+      autoAssignAt = new Date(Date.now() + AUTO_ASSIGN_DELAY_MS);
+    }
+  }
 
   const stage = input.stage?.trim() || "New Lead";
   const dealValueAed =
@@ -254,5 +305,5 @@ export async function createLeadWithDefaults(input: CreateLeadInput) {
     body: initialBody,
   });
 
-  return created;
+  return { ...created, isDuplicate: false as const };
 }

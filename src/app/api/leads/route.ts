@@ -226,6 +226,8 @@ export async function GET(req: NextRequest) {
         handoverPending,
         transferredFrom: handoverPending ? transfer?.fromName ?? null : null,
         transferredAt: handoverPending ? transfer?.atIso ?? null : null,
+        isManualUpload:
+          l.createdByAdvisorId !== null || l.campaignName === "CSV Lead Import",
       };
     })
     .filter((l) => {
@@ -290,6 +292,15 @@ export async function POST(req: NextRequest) {
         };
 
     const created = await createLeadWithDefaults(input);
+    if (created.isDuplicate) {
+      return NextResponse.json(
+        {
+          error: `Duplicate lead: ${created.fullName} (${created.phone}) already exists in the CRM.`,
+          duplicateId: created.id,
+        },
+        { status: 409 }
+      );
+    }
     return NextResponse.json(
       { lead: created, pendingApproval: isSalesSubmission },
       { status: 201 }

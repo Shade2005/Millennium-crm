@@ -113,12 +113,15 @@ export default function AssignLeadsPage() {
 
   // Filters
   const [advisorFilter, setAdvisorFilter] = useState<string>("ALL");
+  const [unassignedTab, setUnassignedTab] = useState<"ALL" | "META" | "MANUAL_CSV">("ALL");
   const [serviceFilter, setServiceFilter] = useState<ServiceKey | "ALL">("ALL");
   const [stageFilter, setStageFilter] = useState<string>("ALL");
   const [timeFilter, setTimeFilter] = useState<"ALL" | "TODAY" | "24H" | "7D">("ALL");
   const [sortBy, setSortBy] = useState<"QUEUE" | "NEWEST">("NEWEST");
   const [search, setSearch] = useState("");
   const [togglingPresenceId, setTogglingPresenceId] = useState<number | null>(null);
+  const [bulkPresenceWorking, setBulkPresenceWorking] = useState(false);
+  const [autoAwayEnabled, setAutoAwayEnabled] = useState(true);
 
   // Bulk selection & drag state
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -132,20 +135,25 @@ export default function AssignLeadsPage() {
   const loadAll = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const [lRes, aRes, pRes] = await Promise.all([
+      const [lRes, aRes, pRes, avRes] = await Promise.all([
         fetch("/api/leads"),
         fetch("/api/advisors"),
         fetch("/api/leads/pending"),
+        fetch("/api/advisors/availability"),
       ]);
-      const [lJson, aJson, pJson] = await Promise.all([
+      const [lJson, aJson, pJson, avJson] = await Promise.all([
         lRes.json(),
         aRes.json(),
         pRes.ok ? pRes.json() : Promise.resolve({ pendingLeads: [] }),
+        avRes.ok ? avRes.json() : Promise.resolve({ schedule: { enabled: true } }),
       ]);
       const advList: AdvisorDTO[] = aJson.advisors ?? [];
       setLeads(lJson.leads ?? []);
       setPendingLeads(pJson.pendingLeads ?? []);
       setAdvisors(advList);
+      if (avJson?.schedule && typeof avJson.schedule.enabled === "boolean") {
+        setAutoAwayEnabled(avJson.schedule.enabled);
+      }
       setBulkAdvisorId((prev) => {
         if (prev) return prev;
         const firstSales = advList.find((a) => a.role !== "admin" && a.active);
@@ -310,10 +318,24 @@ export default function AssignLeadsPage() {
     };
   }, [baseFilteredLeads, visibleLeads, nowMs]);
 
+  const unassignedBreakdown = useMemo(() => {
+    let meta = 0;
+    let manualCsv = 0;
+    for (const l of baseFilteredLeads) {
+      if (l.assignedAdvisorId === null) {
+        if (l.isManualUpload) manualCsv += 1;
+        else meta += 1;
+      }
+    }
+    return { total: meta + manualCsv, meta, manualCsv };
+  }, [baseFilteredLeads]);
+
   const filteredLeads = useMemo(() => {
     const list = baseFilteredLeads.filter((l) => {
-      if (advisorFilter === "UNASSIGNED" && l.assignedAdvisorId !== null) {
-        return false;
+      if (advisorFilter === "UNASSIGNED") {
+        if (l.assignedAdvisorId !== null) return false;
+        if (unassignedTab === "META" && l.isManualUpload) return false;
+        if (unassignedTab === "MANUAL_CSV" && !l.isManualUpload) return false;
       }
       if (
         advisorFilter !== "ALL" &&
@@ -333,7 +355,7 @@ export default function AssignLeadsPage() {
     }
 
     return list;
-  }, [baseFilteredLeads, advisorFilter, sortBy]);
+  }, [baseFilteredLeads, advisorFilter, unassignedTab, sortBy]);
 
   const allFilteredSelected =
     filteredLeads.length > 0 &&
@@ -437,6 +459,62 @@ export default function AssignLeadsPage() {
       await loadAll(true);
     } finally {
       setBulkWorking(false);
+    }
+  }
+
+  async function handleSetAllPresence(onDuty: boolean) {
+    setBulkPresenceWorking(true);
+    try {
+      const res = await fetch("/api/advisors/availability", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: onDuty ? "mark_all_present" : "mark_all_away",
+        }),
+      });
+      if (!res.ok) {
+        toast({ message: "Could not update team availability", tone: "danger" });
+        return;
+      }
+      setAdvisors((cur) =>
+        cur.map((a) => (a.role !== "admin" ? { ...a, onDuty } : a))
+      );
+      toast({
+        message: onDuty
+          ? "All advisors marked Present — ready for assignment"
+          : "All advisors marked Away — incoming leads will go to Unassigned",
+        tone: "success",
+      });
+    } catch {
+      toast({ message: "Network error updating team availability", tone: "danger" });
+    } finally {
+      setBulkPresenceWorking(false);
+    }
+  }
+
+  async function handleToggleAutoAway() {
+    const next = !autoAwayEnabled;
+    setAutoAwayEnabled(next);
+    try {
+      const res = await fetch("/api/advisors/availability", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: next }),
+      });
+      if (!res.ok) {
+        setAutoAwayEnabled(!next);
+        toast({ message: "Could not update 6:00 PM Auto-Away setting", tone: "danger" });
+        return;
+      }
+      toast({
+        message: next
+          ? "Auto-Away enabled: all advisors will turn Away at 6:00 PM Dubai time"
+          : "Auto-Away at 6:00 PM paused",
+        tone: "success",
+      });
+    } catch {
+      setAutoAwayEnabled(!next);
+      toast({ message: "Network error updating Auto-Away setting", tone: "danger" });
     }
   }
 
@@ -698,16 +776,22 @@ export default function AssignLeadsPage() {
         return;
       }
 
+      const skippedNotes: string[] = [];
+      if (data.skippedDuplicateCount > 0) {
+        skippedNotes.push(`${data.skippedDuplicateCount} duplicate(s)`);
+      }
+      if (data.skippedStartupCount > 0) {
+        skippedNotes.push(`${data.skippedStartupCount} Startup/Company Formation`);
+      }
       const skippedMsg =
-        data.skippedStartupCount > 0
-          ? ` (excluded ${data.skippedStartupCount} Startup/Company Formation rows)`
-          : "";
+        skippedNotes.length > 0 ? ` (skipped ${skippedNotes.join(", ")})` : "";
       toast({
         message: `Imported ${data.importedCount} leads into Unassigned${skippedMsg}`,
         tone: data.importedCount > 0 ? "success" : "default",
       });
       if (data.importedCount > 0) {
         setAdvisorFilter("UNASSIGNED");
+        setUnassignedTab("MANUAL_CSV");
       }
       await loadAll(true);
     } catch {
@@ -859,6 +943,61 @@ export default function AssignLeadsPage() {
 
         {/* Advisor Drop-Target Strip */}
         <div className="sticky top-0 z-20 -mx-6 -my-3 border-b border-[var(--border-hairline)]/70 bg-[var(--bg-canvas)]/95 px-6 py-3 backdrop-blur-sm">
+          {salesAdvisors.length > 0 && (
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[var(--text-secondary)]">
+                  Team:{" "}
+                  <strong className="font-medium text-emerald-700">
+                    {salesAdvisors.filter((a) => a.onDuty !== false).length} Present
+                  </strong>
+                  {awayAdvisorIds.size > 0 && (
+                    <>
+                      {" · "}
+                      <strong className="font-medium text-amber-700">
+                        {awayAdvisorIds.size} Away
+                      </strong>
+                    </>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleToggleAutoAway}
+                  title="Automatically mark all sales advisors Away at 6:00 PM Dubai time every day"
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                    autoAwayEnabled
+                      ? "border-[var(--brand-blue)]/30 bg-[var(--brand-blue-soft)] text-[var(--brand-blue)]"
+                      : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+                  }`}
+                >
+                  <Clock className="h-3 w-3" strokeWidth={1.6} />
+                  Auto-Away 6:00 PM: {autoAwayEnabled ? "ON" : "OFF"}
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                {awayAdvisorIds.size > 0 && (
+                  <button
+                    type="button"
+                    disabled={bulkPresenceWorking}
+                    onClick={() => handleSetAllPresence(true)}
+                    className="rounded-lg border border-emerald-300/80 bg-emerald-50 px-2.5 py-1 text-[11.5px] font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+                  >
+                    Mark All Present
+                  </button>
+                )}
+                {awayAdvisorIds.size < salesAdvisors.length && (
+                  <button
+                    type="button"
+                    disabled={bulkPresenceWorking}
+                    onClick={() => handleSetAllPresence(false)}
+                    className="rounded-lg border border-amber-300/80 bg-amber-50 px-2.5 py-1 text-[11.5px] font-medium text-amber-700 hover:bg-amber-100 disabled:opacity-50"
+                  >
+                    Mark All Away
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <button
             type="button"
@@ -1028,6 +1167,56 @@ export default function AssignLeadsPage() {
           })}
           </div>
         </div>
+
+        {/* Unassigned Sub-Tabs: Meta Leads vs Manual CSV */}
+        {advisorFilter === "UNASSIGNED" && (
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                {
+                  key: "ALL",
+                  label: "All Unassigned",
+                  count: unassignedBreakdown.total,
+                },
+                {
+                  key: "META",
+                  label: "Meta Leads",
+                  count: unassignedBreakdown.meta,
+                },
+                {
+                  key: "MANUAL_CSV",
+                  label: "Manual CSV",
+                  count: unassignedBreakdown.manualCsv,
+                },
+              ] as const
+            ).map((tab) => {
+              const active = unassignedTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setUnassignedTab(tab.key)}
+                  className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-[13px] font-medium transition-colors ${
+                    active
+                      ? "border-[var(--bg-obsidian)] bg-[var(--bg-obsidian)] text-white"
+                      : "border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`tabular-nums rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${
+                      active
+                        ? "bg-white/20 text-white"
+                        : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Filter & Bulk Action Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-band)] p-4">

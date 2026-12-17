@@ -62,6 +62,7 @@ export interface LeadSummaryDTO {
   handoverPending?: boolean;
   transferredFrom?: string | null;
   transferredAt?: string | null;
+  isManualUpload?: boolean;
 }
 
 export interface LeadDocumentDTO {

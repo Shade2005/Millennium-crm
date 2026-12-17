@@ -216,7 +216,11 @@ export async function POST(req: NextRequest) {
             initialMessage,
           });
 
-          createdLeads.push(created);
+          if (created.isDuplicate) {
+            ignoredCount += 1;
+          } else {
+            createdLeads.push(created);
+          }
         }
       }
 
@@ -276,7 +280,14 @@ export async function POST(req: NextRequest) {
       ),
     });
 
-    return NextResponse.json({ ok: true, lead: created }, { status: 201 });
+    return NextResponse.json(
+      {
+        ok: true,
+        duplicate: created.isDuplicate,
+        lead: created,
+      },
+      { status: created.isDuplicate ? 200 : 201 }
+    );
   } catch (error) {
     console.error("Meta webhook error:", error);
     return NextResponse.json({ error: "Webhook failed" }, { status: 500 });
