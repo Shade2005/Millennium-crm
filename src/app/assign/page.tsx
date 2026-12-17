@@ -703,9 +703,12 @@ export default function AssignLeadsPage() {
           ? ` (excluded ${data.skippedStartupCount} Startup/Company Formation rows)`
           : "";
       toast({
-        message: `Imported ${data.importedCount} leads${skippedMsg}`,
+        message: `Imported ${data.importedCount} leads into Unassigned${skippedMsg}`,
         tone: data.importedCount > 0 ? "success" : "default",
       });
+      if (data.importedCount > 0) {
+        setAdvisorFilter("UNASSIGNED");
+      }
       await loadAll(true);
     } catch {
       toast({ message: "Network error importing leads CSV", tone: "danger" });

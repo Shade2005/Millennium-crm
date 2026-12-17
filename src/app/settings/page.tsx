@@ -268,7 +268,15 @@ export default function SettingsPage() {
       }
 
       setMemberModalOpen(false);
+      toast({
+        message: editingMember
+          ? `Updated team member ${mName.trim()}`
+          : `Added team member ${mName.trim()}`,
+        tone: "success",
+      });
       await loadAll(true);
+    } catch {
+      setMError("Network error saving team member.");
     } finally {
       setMSaving(false);
     }
@@ -282,34 +290,70 @@ export default function SettingsPage() {
     ) {
       return;
     }
-    const res = await fetch(`/api/advisors/${member.id}`, { method: "DELETE" });
-    if (!res.ok) {
-      const data = await res.json();
-      window.alert(data.error || "Could not delete user.");
-      return;
+    try {
+      const res = await fetch(`/api/advisors/${member.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast({ message: data.error || "Could not delete user.", tone: "danger" });
+        return;
+      }
+      toast({ message: `Deleted ${member.name}`, tone: "success" });
+      loadAll(true);
+    } catch {
+      toast({ message: "Network error deleting user.", tone: "danger" });
     }
-    loadAll(true);
   }
 
   async function handleAddRule(e: React.FormEvent) {
     e.preventDefault();
     if (!ruleAdvisorId) return;
-    await fetch("/api/routing-rules", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        service: ruleService,
-        language: ruleLang,
-        advisorId: Number(ruleAdvisorId),
-        priority: 85,
-      }),
-    });
-    loadAll(true);
+    try {
+      const res = await fetch("/api/routing-rules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          service: ruleService,
+          language: ruleLang,
+          advisorId: Number(ruleAdvisorId),
+          priority: 85,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast({
+          message: data.error || "Could not add routing rule",
+          tone: "danger",
+        });
+        return;
+      }
+      const advName =
+        advisors.find((a) => String(a.id) === String(ruleAdvisorId))?.name || "advisor";
+      toast({
+        message: `Added rule: ${ruleService} · ${ruleLang} → ${advName}`,
+        tone: "success",
+      });
+      loadAll(true);
+    } catch {
+      toast({ message: "Network error adding routing rule", tone: "danger" });
+    }
   }
 
   async function handleDeleteRule(id: number) {
-    await fetch(`/api/routing-rules?id=${id}`, { method: "DELETE" });
-    loadAll(true);
+    try {
+      const res = await fetch(`/api/routing-rules?id=${id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast({
+          message: data.error || "Could not delete routing rule",
+          tone: "danger",
+        });
+        return;
+      }
+      toast({ message: "Routing rule deleted", tone: "success" });
+      loadAll(true);
+    } catch {
+      toast({ message: "Network error deleting routing rule", tone: "danger" });
+    }
   }
 
   async function handleSimulateWebhook(e: React.FormEvent) {

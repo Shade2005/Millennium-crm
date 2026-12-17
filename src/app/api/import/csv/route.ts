@@ -264,6 +264,9 @@ export async function POST(req: NextRequest) {
         campaignName: rawCampaign || "CSV Lead Import",
         corridor,
         language,
+        assignedAdvisorId: null,
+        createdByAdvisorId: auth.advisor.id,
+        enableAutoAssignTimer: false,
         notes,
         initialMessage:
           row.form_name || row.ad_name ? initialMessage : undefined,

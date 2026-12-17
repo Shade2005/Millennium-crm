@@ -32,6 +32,7 @@ import {
   isRetainerOrLater,
   LANGUAGES,
   QUICK_REPLY_TEMPLATES,
+  sanitizeNotesForAdvisor,
   SERVICES,
   SOURCE_LABELS,
   type ActivityType,
@@ -165,6 +166,7 @@ export function LeadDetailDrawer({
   const [addingDoc, setAddingDoc] = useState(false);
   const [editingDocId, setEditingDocId] = useState<number | null>(null);
   const [editingDocLabel, setEditingDocLabel] = useState("");
+  const [showPaymentFields, setShowPaymentFields] = useState(false);
   const [stageGate, setStageGate] = useState<{
     targetStage: string;
     retainerInput: string;
@@ -192,6 +194,14 @@ export function LeadDetailDrawer({
       setLead(data.lead);
       setDocuments(data.documents || []);
       setActivities(data.activities || []);
+      if (
+        data.lead &&
+        (data.lead.retainerPaidAed > 0 ||
+          data.lead.dealValueAed > 0 ||
+          isRetainerOrLater(data.lead.service, data.lead.stage))
+      ) {
+        setShowPaymentFields(true);
+      }
     } finally {
       if (!silent) setLoading(false);
     }
@@ -202,6 +212,7 @@ export function LeadDetailDrawer({
       setEditingContact(false);
       setShowAddDocForm(false);
       setEditingDocId(null);
+      setShowPaymentFields(false);
       setStageGate(null);
       setNewDocLabel("");
       setNewDocExpiry("");
@@ -594,6 +605,28 @@ export function LeadDetailDrawer({
     ? getLiveSlaState(lead.createdAt, lead.firstContactedAt, nowMs, lead.stage)
     : null;
 
+  const handoverInfo = useMemo(() => {
+    if (!lead || !lead.assignedAdvisorId || isClosedStage(lead.stage)) {
+      return null;
+    }
+    const transferAct = activities.find((a) =>
+      a.body.startsWith("Lead transferred from ")
+    );
+    if (!transferAct) return null;
+    const transferMs = new Date(transferAct.createdAt).getTime();
+    const hasNewOwnerFollowup = activities.some((a) => {
+      if (new Date(a.createdAt).getTime() <= transferMs) return false;
+      if (a.advisorId !== lead.assignedAdvisorId) return false;
+      return !a.body.startsWith("Lead transferred from ") && !a.body.startsWith("Lead assigned to ");
+    });
+    if (hasNewOwnerFollowup) return null;
+    const match = transferAct.body.match(/^Lead transferred from (.+?) to /);
+    return {
+      fromName: match?.[1] || null,
+      at: transferAct.createdAt,
+    };
+  }, [lead, activities]);
+
   const filteredActivities = useMemo(() => {
     return activities.filter((act) => {
       if (timelineFilter === "ALL") return true;
@@ -648,6 +681,11 @@ export function LeadDetailDrawer({
                   >
                     {lead.fullName}
                   </h2>
+                  {handoverInfo && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/80 bg-amber-100/80 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                      Handover{handoverInfo.fromName ? ` · from ${handoverInfo.fromName}` : ""}
+                    </span>
+                  )}
                   {liveSla?.active && (
                     <span
                       className={`tabular-nums inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
@@ -665,27 +703,39 @@ export function LeadDetailDrawer({
                 </div>
 
                 {!editingContact ? (
-                  <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-[var(--text-secondary)]">
-                    <span>{serviceDef?.label}</span>
-                    <span>·</span>
-                    <span>{lead.corridor}</span>
-                    <span>·</span>
-                    <span>{lead.language}</span>
-                    {lead.email && (
-                      <>
-                        <span>·</span>
-                        <span className="truncate">{lead.email}</span>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      onClick={startContactEdit}
-                      title="Edit phone, email, corridor, or language inline"
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                  <div className="mt-1 space-y-1 text-[13px] text-[var(--text-secondary)]">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span>{serviceDef?.label}</span>
+                      <span>·</span>
+                      <span>{lead.corridor.replace(/\s*->\s*/g, " → ")}</span>
+                      <span>·</span>
+                      <span>{lead.language}</span>
+                      {lead.email && (
+                        <>
+                          <span>·</span>
+                          <span className="truncate">{lead.email}</span>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={startContactEdit}
+                        title="Edit phone, email, corridor, or language inline"
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                      >
+                        <Pencil className="h-3 w-3" strokeWidth={1.5} />
+                        Edit
+                      </button>
+                    </div>
+                    <div
+                      title={new Date(lead.createdAt).toLocaleString()}
+                      className="tabular-nums text-[12px] text-[var(--text-muted)]"
                     >
-                      <Pencil className="h-3 w-3" strokeWidth={1.5} />
-                      Edit
-                    </button>
+                      Added {formatDayBucket(lead.createdAt)},{" "}
+                      {new Date(lead.createdAt).toLocaleTimeString([], {
+                        hour: "numeric",
+                        minute: "2-digit",
+                      })}
+                    </div>
                   </div>
                 ) : (
                   <form
@@ -970,67 +1020,113 @@ export function LeadDetailDrawer({
                     )}
                   </div>
 
-                  <div>
-                    <label className="mb-1 block text-[12px] text-[var(--text-muted)]">
-                      Collected (AED)
-                    </label>
-                    <input
-                      key={`ret-${lead.id}-${lead.retainerPaidAed}`}
-                      type="number"
-                      min={0}
-                      defaultValue={lead.retainerPaidAed}
-                      onBlur={(e) => {
-                        const val = Math.max(0, Number(e.target.value) || 0);
-                        if (val !== lead.retainerPaidAed) {
-                          patchLead(
-                            { retainerPaidAed: val },
-                            {
-                              toastMessage: `Collected updated to ${formatAed(val)}`,
-                              undoPayload: { retainerPaidAed: lead.retainerPaidAed },
+                  {showPaymentFields ? (
+                    <>
+                      <div>
+                        <label className="mb-1 block text-[12px] text-[var(--text-muted)]">
+                          Collected (AED)
+                        </label>
+                        <input
+                          key={`ret-${lead.id}-${lead.retainerPaidAed}`}
+                          type="number"
+                          min={0}
+                          defaultValue={lead.retainerPaidAed}
+                          onBlur={(e) => {
+                            const val = Math.max(0, Number(e.target.value) || 0);
+                            if (val !== lead.retainerPaidAed) {
+                              patchLead(
+                                { retainerPaidAed: val },
+                                {
+                                  toastMessage: `Collected updated to ${formatAed(val)}`,
+                                  undoPayload: { retainerPaidAed: lead.retainerPaidAed },
+                                }
+                              );
                             }
-                          );
-                        }
-                      }}
-                      className="tabular-nums w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px]"
-                    />
-                  </div>
+                          }}
+                          className="tabular-nums w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px]"
+                        />
+                      </div>
 
-                  <div>
-                    <label className="mb-1 block text-[12px] text-[var(--text-muted)]">
-                      Pending / To be paid later (AED)
-                    </label>
-                    <input
-                      key={`deal-${lead.id}-${lead.dealValueAed}`}
-                      type="number"
-                      min={0}
-                      defaultValue={lead.dealValueAed}
-                      onBlur={(e) => {
-                        const val = Math.max(0, Number(e.target.value) || 0);
-                        if (val !== lead.dealValueAed) {
-                          patchLead(
-                            { dealValueAed: val },
-                            {
-                              toastMessage: `Pending balance set to ${formatAed(val)}`,
-                              undoPayload: { dealValueAed: lead.dealValueAed },
+                      <div>
+                        <label className="mb-1 block text-[12px] text-[var(--text-muted)]">
+                          Pending / To be paid later (AED)
+                        </label>
+                        <input
+                          key={`deal-${lead.id}-${lead.dealValueAed}`}
+                          type="number"
+                          min={0}
+                          defaultValue={lead.dealValueAed}
+                          onBlur={(e) => {
+                            const val = Math.max(0, Number(e.target.value) || 0);
+                            if (val !== lead.dealValueAed) {
+                              patchLead(
+                                { dealValueAed: val },
+                                {
+                                  toastMessage: `Pending balance set to ${formatAed(val)}`,
+                                  undoPayload: { dealValueAed: lead.dealValueAed },
+                                }
+                              );
                             }
-                          );
-                        }
-                      }}
-                      className="tabular-nums w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px]"
-                    />
-                  </div>
+                          }}
+                          className="tabular-nums w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px]"
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <div className="sm:col-span-2 flex items-center justify-between border-t border-[var(--border-hairline)] pt-2 text-[12px]">
+                      <span className="text-[var(--text-muted)]">
+                        Retainer / Payment: AED 0
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowPaymentFields(true)}
+                        className="font-medium text-[var(--brand-blue)] hover:underline"
+                      >
+                        + Add payment
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                {/* Attribution metadata */}
+                {/* Attribution & Dates metadata */}
                 <div className="space-y-1.5 text-[13px]">
                   <div className="flex justify-between">
-                    <span className="text-[var(--text-muted)]">Source</span>
-                    <span className="font-medium">{SOURCE_LABELS[lead.source]}</span>
+                    <span className="text-[var(--text-muted)]">Lead received</span>
+                    <span className="tabular-nums font-medium">
+                      {new Date(lead.createdAt).toLocaleString([], {
+                        month: "short",
+                        day: "numeric",
+                        year: "numeric",
+                        hour: "numeric",
+                        minute: "2-digit",
+                      })}
+                    </span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-[var(--text-muted)]">Campaign</span>
-                    <span className="font-medium">{lead.campaignName}</span>
-                  </div>
+                  {lead.nextFollowupAt && (
+                    <div className="flex justify-between">
+                      <span className="text-[var(--text-muted)]">Next follow-up</span>
+                      <span className="tabular-nums font-medium text-[var(--brand-blue)]">
+                        {new Date(lead.nextFollowupAt).toLocaleString([], {
+                          month: "short",
+                          day: "numeric",
+                          hour: "numeric",
+                          minute: "2-digit",
+                        })}
+                      </span>
+                    </div>
+                  )}
+                  {isAdmin && (
+                    <>
+                      <div className="flex justify-between">
+                        <span className="text-[var(--text-muted)]">Source</span>
+                        <span className="font-medium">{SOURCE_LABELS[lead.source]}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-[var(--text-muted)]">Campaign</span>
+                        <span className="font-medium">{lead.campaignName}</span>
+                      </div>
+                    </>
+                  )}
                   <div className="flex justify-between">
                     <span className="text-[var(--text-muted)]">SLA status</span>
                     <span
@@ -1047,13 +1143,13 @@ export function LeadDetailDrawer({
                   </div>
                 </div>
 
-                {lead.notes?.trim() && (
+                {(isAdmin ? lead.notes : sanitizeNotesForAdvisor(lead.notes))?.trim() && (
                   <div className="space-y-1.5 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3">
                     <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-                      Form / Lead details
+                      {isAdmin ? "Form / Lead details" : "Client inquiry details"}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {lead.notes
+                      {(isAdmin ? lead.notes : sanitizeNotesForAdvisor(lead.notes))
                         .split(" | ")
                         .map((part) => part.trim())
                         .filter(Boolean)

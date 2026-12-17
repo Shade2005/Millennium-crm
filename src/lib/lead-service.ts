@@ -117,6 +117,8 @@ export async function autoAssignLeadsByIds(
     conditions.push(inArray(leads.id, leadIds));
   } else {
     conditions.push(isNull(leads.autoAssignAt));
+    // Never auto-route manually uploaded/created leads in bulk "Auto Assign All"
+    conditions.push(isNull(leads.createdByAdvisorId));
   }
 
   const targetLeads = await db

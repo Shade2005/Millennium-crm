@@ -15,6 +15,12 @@ import {
   Bookmark,
   X,
   AlertTriangle,
+  Briefcase,
+  GraduationCap,
+  Globe2,
+  Plane,
+  ArrowLeftRight,
+  Languages,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { RadialTickGauge, WeeklyLeadsChart } from "@/components/TelemetryCharts";
@@ -40,7 +46,57 @@ import {
 } from "@/lib/domain";
 import type { AdvisorDTO, LeadSummaryDTO } from "@/types/crm";
 
-type QuickFilterKey = "ALL" | "UNTOUCHED" | "MISSING_DOCS" | "RETAINER_PAID";
+function leadInitials(name: string): string {
+  return name
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || "")
+    .join("");
+}
+
+const SERVICE_ICONS: Record<ServiceKey, React.ElementType> = {
+  STUDY: GraduationCap,
+  WORK: Briefcase,
+  IMMIGRATION: Globe2,
+  VISIT: Plane,
+};
+
+type QuickFilterKey = "ALL" | "HANDOVER" | "UNTOUCHED" | "MISSING_DOCS" | "RETAINER_PAID";
+
+function formatShortDateTime(iso: string, nowMs: number): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const now = nowMs ? new Date(nowMs) : null;
+  const isToday =
+    now &&
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (isToday) {
+    return `Today · ${d.toLocaleTimeString(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    })}`;
+  }
+  return d.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function formatAgeShort(iso: string, nowMs: number): string {
+  if (!nowMs) return "";
+  const created = new Date(iso).getTime();
+  if (Number.isNaN(created)) return "";
+  const mins = Math.max(0, Math.floor((nowMs - created) / 60_000));
+  if (mins < 1) return "Just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ago`;
+}
 
 interface SavedView {
   id: string;
@@ -60,6 +116,16 @@ const BUILTIN_VIEWS: SavedView[] = [
     service: "ALL",
     advisorId: "ALL",
     quickFilter: "ALL",
+    search: "",
+    viewMode: "kanban",
+    builtin: true,
+  },
+  {
+    id: "builtin-handover",
+    label: "Handovers",
+    service: "ALL",
+    advisorId: "ALL",
+    quickFilter: "HANDOVER",
     search: "",
     viewMode: "kanban",
     builtin: true,
@@ -218,9 +284,34 @@ function PipelineContent() {
 
   useEffect(() => {
     const srv = searchParams.get("service") as ServiceKey | null;
-    if (srv && SERVICES[srv]) setService(srv);
+    if (srv && SERVICES[srv]) {
+      setService(srv);
+    } else if (!searchParams.get("service")) {
+      setService("ALL");
+    }
     const adv = searchParams.get("advisorId");
-    if (adv) setAdvisorId(adv);
+    setAdvisorId(adv || "ALL");
+    const quick = searchParams.get("quick") as QuickFilterKey | null;
+    if (quick && ["ALL", "HANDOVER", "UNTOUCHED", "MISSING_DOCS", "RETAINER_PAID"].includes(quick)) {
+      setQuickFilter(quick);
+      const mapView: Record<QuickFilterKey, string> = {
+        ALL: "builtin-all",
+        HANDOVER: "builtin-handover",
+        UNTOUCHED: "builtin-untouched",
+        MISSING_DOCS: "builtin-missing-docs",
+        RETAINER_PAID: "builtin-retainer",
+      };
+      setActiveViewId(mapView[quick]);
+      if (quick === "UNTOUCHED" || quick === "MISSING_DOCS") {
+        setViewMode("table");
+      } else {
+        setViewMode("kanban");
+      }
+    } else {
+      setQuickFilter("ALL");
+      setActiveViewId("builtin-all");
+      setViewMode("kanban");
+    }
     const leadParam = searchParams.get("lead");
     if (leadParam) {
       const parsed = Number(leadParam);
@@ -291,9 +382,12 @@ function PipelineContent() {
   );
 
   const filteredLeads = useMemo(() => {
-    return visibleLeads.filter((l) => {
+    const list = visibleLeads.filter((l) => {
       if (service !== "ALL" && l.service !== service) return false;
       if (advisorId !== "ALL" && String(l.assignedAdvisorId) !== advisorId) {
+        return false;
+      }
+      if (quickFilter === "HANDOVER" && !l.handoverPending) {
         return false;
       }
       if (quickFilter === "UNTOUCHED" && (l.firstContactedAt || isClosedStage(l.stage))) {
@@ -312,6 +406,14 @@ function PipelineContent() {
         if (!hay.includes(q)) return false;
       }
       return true;
+    });
+
+    // Float handover-pending leads to the top, then sort newest first
+    return [...list].sort((a, b) => {
+      const aHo = a.handoverPending ? 1 : 0;
+      const bHo = b.handoverPending ? 1 : 0;
+      if (aHo !== bHo) return bHo - aHo;
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
   }, [visibleLeads, service, advisorId, quickFilter, search]);
 
@@ -489,12 +591,14 @@ function PipelineContent() {
   const missingDocsCount = visibleLeads.filter(
     (l) => l.docSummary.missing > 0
   ).length;
+  const handoverCount = visibleLeads.filter((l) => l.handoverPending).length;
   const retainerPaidCount = visibleLeads.filter((l) =>
     isRetainerOrLater(l.service, l.stage)
   ).length;
 
   const builtinCounts: Record<string, number> = {
     "builtin-all": visibleLeads.length,
+    "builtin-handover": handoverCount,
     "builtin-untouched": untouchedCount,
     "builtin-missing-docs": missingDocsCount,
     "builtin-retainer": retainerPaidCount,
@@ -507,6 +611,7 @@ function PipelineContent() {
     <AppShell
       serviceCounts={serviceCounts}
       untouchedCount={untouchedCount}
+      handoverCount={handoverCount}
       overdueCount={overdueCount}
       onUserLoaded={setCurrentUser}
       onSelectLead={(id) => selectLead(id)}
@@ -846,73 +951,158 @@ function PipelineContent() {
                           nowMs,
                           card.stage
                         );
+                        const ServiceIcon = SERVICE_ICONS[card.service];
+                        const corridorDisplay = card.corridor.replace(/\s*->\s*/g, " → ");
+                        const hasTopBadge = Boolean(card.handoverPending || liveSla.active);
                         return (
                           <article
                             key={card.id}
                             draggable
                             onDragStart={() => setDragLeadId(card.id)}
                             onClick={() => selectLead(card.id)}
-                            className={`animate-card-in cursor-pointer rounded-xl border p-4 transition-all duration-200 ease-out ${
+                            className={`animate-card-in cursor-pointer rounded-xl border p-3.5 transition-all duration-200 ease-out ${
                               isSelected
                                 ? "border-[var(--bg-obsidian)] bg-[var(--bg-obsidian)] text-white shadow-sm"
+                                : card.handoverPending
+                                ? "border-amber-300/90 bg-amber-50/45 text-[var(--text-primary)] hover:-translate-y-[1px] hover:border-amber-400 hover:shadow-xs"
                                 : "border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:-translate-y-[1px] hover:border-[var(--border-strong)] hover:shadow-xs"
                             }`}
                           >
-                            <div className="space-y-1.5">
-                              {liveSla.active && (
+                            {hasTopBadge ? (
+                              <>
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                    {card.handoverPending && (
+                                      <span
+                                        title="Transferred to you — log a follow-up to clear"
+                                        className={`inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                          isSelected
+                                            ? "bg-amber-400/25 text-amber-200"
+                                            : "border border-amber-300/80 bg-amber-100/80 text-amber-800"
+                                        }`}
+                                      >
+                                        Handover{card.transferredFrom ? ` · from ${card.transferredFrom}` : ""}
+                                      </span>
+                                    )}
+                                    {liveSla.active && (
+                                      <span
+                                        title={
+                                          liveSla.breached
+                                            ? "15m SLA breached"
+                                            : "Live 15m SLA countdown"
+                                        }
+                                        className={`tabular-nums inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                          isSelected
+                                            ? "bg-white/15 text-white"
+                                            : liveSla.breached
+                                            ? "bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
+                                            : liveSla.warning
+                                            ? "bg-[var(--status-warn-bg)] text-[var(--status-warn)]"
+                                            : "bg-[var(--bg-band)] text-[var(--text-secondary)]"
+                                        }`}
+                                      >
+                                        <Clock className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                                        <span className="truncate">{liveSla.label}</span>
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span
+                                    title={card.advisor?.name ? `Assigned to ${card.advisor.name}` : card.fullName}
+                                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${
+                                      isSelected
+                                        ? "bg-white/15 text-white"
+                                        : "bg-blue-50 text-blue-600"
+                                    }`}
+                                  >
+                                    {leadInitials(card.fullName)}
+                                  </span>
+                                </div>
+                                <h3 className="mt-2 break-words text-[15px] font-semibold leading-snug tracking-[-0.01em]">
+                                  {card.fullName}
+                                </h3>
+                              </>
+                            ) : (
+                              <div className="flex items-start justify-between gap-2">
+                                <h3 className="min-w-0 flex-1 break-words text-[15px] font-semibold leading-snug tracking-[-0.01em]">
+                                  {card.fullName}
+                                </h3>
                                 <span
-                                  title={
-                                    liveSla.breached
-                                      ? "15m SLA breached"
-                                      : "Live 15m SLA countdown"
-                                  }
-                                  className={`tabular-nums inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                  title={card.advisor?.name ? `Assigned to ${card.advisor.name}` : card.fullName}
+                                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${
                                     isSelected
                                       ? "bg-white/15 text-white"
-                                      : liveSla.breached
-                                      ? "bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
-                                      : liveSla.warning
-                                      ? "bg-[var(--status-warn-bg)] text-[var(--status-warn)]"
-                                      : "bg-[var(--bg-band)] text-[var(--text-secondary)]"
+                                      : "bg-blue-50 text-blue-600"
                                   }`}
                                 >
-                                  <Clock className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
-                                  <span className="truncate">{liveSla.label}</span>
+                                  {leadInitials(card.fullName)}
                                 </span>
-                              )}
-                              <h3 className="break-words text-[15px] font-medium leading-snug">
-                                {card.fullName}
-                              </h3>
-                            </div>
+                              </div>
+                            )}
 
-                            <p
-                              className={`mt-1 line-clamp-2 text-[13px] ${
-                                isSelected
-                                  ? "text-white/75"
-                                  : "text-[var(--text-secondary)]"
-                              }`}
-                            >
-                              {SERVICES[card.service].shortLabel} · {card.corridor} ·{" "}
-                              {card.language}
-                            </p>
+                            {/* Attribute Pills: Service, Corridor, Language */}
+                            <div className="mt-2 flex flex-wrap items-center gap-1">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${
+                                  isSelected
+                                    ? "bg-white/15 text-white"
+                                    : "bg-indigo-50 text-indigo-700"
+                                }`}
+                              >
+                                <ServiceIcon className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                                {SERVICES[card.service].shortLabel}
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${
+                                  isSelected
+                                    ? "bg-white/15 text-white"
+                                    : "bg-sky-50 text-sky-700"
+                                }`}
+                              >
+                                <ArrowLeftRight className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                                {corridorDisplay}
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${
+                                  isSelected
+                                    ? "bg-white/15 text-white"
+                                    : "bg-emerald-50 text-emerald-700"
+                                }`}
+                              >
+                                <Languages className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                                {card.language}
+                              </span>
+                            </div>
 
                             {isSelected && (
                               <div className="mt-3 space-y-1 border-t border-white/15 pt-2.5 text-[12px] text-white/80">
-                                <div>{card.campaignName}</div>
+                                {isAdmin && <div>{card.campaignName}</div>}
                                 <div>
                                   Advisor: {card.advisor?.name || "Unassigned"}
                                 </div>
                               </div>
                             )}
 
+                            {/* Footer: Date + Activity / Docs */}
                             <div
-                              className={`mt-3 flex items-center justify-end text-[12px] tabular-nums ${
+                              className={`mt-3 flex items-center justify-between gap-2 border-t pt-2.5 text-[11.5px] tabular-nums ${
                                 isSelected
-                                  ? "text-white/75"
-                                  : "text-[var(--text-muted)]"
+                                  ? "border-white/15 text-white/75"
+                                  : "border-[var(--border-hairline)] text-[var(--text-muted)]"
                               }`}
                             >
-                              <span className="flex items-center gap-2.5">
+                              <span
+                                title={new Date(card.createdAt).toLocaleString()}
+                                className="inline-flex items-center gap-1 truncate"
+                              >
+                                <Calendar className="h-3 w-3 shrink-0" strokeWidth={1.5} />
+                                <span className="truncate">
+                                  {formatShortDateTime(card.createdAt, nowMs)}
+                                  {formatAgeShort(card.createdAt, nowMs)
+                                    ? ` · ${formatAgeShort(card.createdAt, nowMs)}`
+                                    : ""}
+                                </span>
+                              </span>
+                              <span className="flex shrink-0 items-center gap-2.5">
                                 <span className="inline-flex items-center gap-1">
                                   <MessageSquare className="h-3 w-3" strokeWidth={1.5} />
                                   {card.activityCount}
@@ -944,6 +1134,7 @@ function PipelineContent() {
                 <thead>
                   <tr className="border-b border-[var(--border-hairline)] text-[13px] text-[var(--text-muted)]">
                     <th className="py-2.5 pr-4 font-medium">Client</th>
+                    <th className="py-2.5 px-3 font-medium">Added</th>
                     <th className="py-2.5 px-3 font-medium">Service</th>
                     <th className="py-2.5 px-3 font-medium">Stage</th>
                     <th className="py-2.5 px-3 font-medium">Corridor</th>
@@ -960,11 +1151,24 @@ function PipelineContent() {
                       className="cursor-pointer"
                     >
                       <th className="py-3 pr-4">
-                        <div className="font-medium">{l.fullName}</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-medium">{l.fullName}</span>
+                          {l.handoverPending && (
+                            <span className="rounded-full border border-amber-300/80 bg-amber-100/80 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                              Handover{l.transferredFrom ? ` · ${l.transferredFrom}` : ""}
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[12px] font-normal text-[var(--text-muted)]">
                           {l.phone}
                         </div>
                       </th>
+                      <td data-label="Added" className="py-3 px-3 tabular-nums text-[12px] text-[var(--text-secondary)]">
+                        <div>{formatShortDateTime(l.createdAt, nowMs)}</div>
+                        <div className="text-[11px] text-[var(--text-muted)]">
+                          {formatAgeShort(l.createdAt, nowMs)}
+                        </div>
+                      </td>
                       <td data-label="Service" className="py-3 px-3">
                         {SERVICES[l.service].label}
                       </td>

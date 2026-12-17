@@ -19,6 +19,7 @@ import {
   Search,
   ChevronDown,
   ArrowLeftRight,
+  Clock,
 } from "lucide-react";
 import { CommandPalette } from "@/components/CommandPalette";
 import { AppShellSkeleton } from "@/components/Skeletons";
@@ -30,6 +31,7 @@ interface AppShellProps {
   children: React.ReactNode;
   serviceCounts?: Partial<Record<ServiceKey, number>>;
   untouchedCount?: number;
+  handoverCount?: number;
   overdueCount?: number;
   requireAdminPage?: boolean;
   onUserLoaded?: (user: AdvisorDTO) => void;
@@ -37,12 +39,17 @@ interface AppShellProps {
   onAddLead?: () => void;
 }
 
-const PRIMARY_NAV = [
-  { href: "/", label: "Overview", icon: LayoutDashboard, adminOnly: false },
-  { href: "/pipeline", label: "Pipeline", icon: KanbanSquare, adminOnly: false },
-  { href: "/campaigns", label: "Campaigns", icon: BarChart3, adminOnly: true },
-  { href: "/assign", label: "Assign leads", icon: ArrowLeftRight, adminOnly: true },
-  { href: "/settings", label: "Settings", icon: Settings, adminOnly: true },
+const WORKSPACE_NAV = [
+  { href: "/", label: "Overview", icon: LayoutDashboard, badgeKey: null as null | "handover" | "untouched" },
+  { href: "/pipeline", label: "Pipeline", icon: KanbanSquare, badgeKey: null as null | "handover" | "untouched" },
+  { href: "/pipeline?quick=HANDOVER", label: "Handovers", icon: ArrowLeftRight, badgeKey: "handover" as const },
+  { href: "/pipeline?quick=UNTOUCHED", label: "Untouched", icon: Clock, badgeKey: "untouched" as const },
+];
+
+const ADMIN_NAV = [
+  { href: "/assign", label: "Assign leads", icon: ArrowLeftRight },
+  { href: "/campaigns", label: "Campaigns", icon: BarChart3 },
+  { href: "/settings", label: "Settings", icon: Settings },
 ];
 
 const SERVICE_NAV: { key: ServiceKey; label: string; icon: React.ElementType }[] = [
@@ -70,6 +77,7 @@ export function AppShell({
   children,
   serviceCounts,
   untouchedCount,
+  handoverCount,
   overdueCount,
   requireAdminPage = false,
   onUserLoaded,
@@ -83,6 +91,8 @@ export function AppShell({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [pendingHref, setPendingHref] = useState<string | null>(null);
   const [teamCollapsed, setTeamCollapsed] = useState(cachedTeamCollapsed);
+  const [servicesCollapsed, setServicesCollapsed] = useState(true);
+  const [currentQuick, setCurrentQuick] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<AdvisorDTO | null>(cachedUser);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>(cachedAdvisors);
   const [authChecked, setAuthChecked] = useState(Boolean(cachedUser));
@@ -112,6 +122,10 @@ export function AppShell({
 
   useEffect(() => {
     setPendingHref(null);
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      setCurrentQuick(sp.get("quick"));
+    }
   }, [pathname]);
 
   useEffect(() => {
@@ -277,7 +291,83 @@ export function AppShell({
   }
 
   const isAdmin = currentUser?.role === "admin";
-  const visibleNav = PRIMARY_NAV.filter((item) => !item.adminOnly || isAdmin);
+
+  const renderNavLink = (item: {
+    href: string;
+    label: string;
+    icon: React.ElementType;
+    badgeKey?: "handover" | "untouched" | null;
+  }) => {
+    const Icon = item.icon;
+    const isPipelineQuick = item.href.startsWith("/pipeline?quick=");
+    const quickTarget = isPipelineQuick ? item.href.split("quick=")[1] : null;
+    const isCurrentRoute = isPipelineQuick
+      ? pathname === "/pipeline" && currentQuick === quickTarget
+      : item.href === "/pipeline"
+      ? pathname === "/pipeline" && !currentQuick
+      : item.href === "/"
+      ? pathname === "/"
+      : pathname.startsWith(item.href);
+
+    const isPending = pendingHref === item.href;
+    const isActive = pendingHref ? isPending : isCurrentRoute;
+    const badge =
+      item.badgeKey === "handover"
+        ? handoverCount ?? 0
+        : item.badgeKey === "untouched"
+        ? untouchedCount ?? 0
+        : 0;
+
+    return (
+      <Link
+        key={item.href}
+        href={item.href}
+        onClick={() => {
+          setMobileOpen(false);
+          if (isPipelineQuick && quickTarget) {
+            setCurrentQuick(quickTarget);
+          } else if (item.href === "/pipeline") {
+            setCurrentQuick(null);
+          }
+          if (!isCurrentRoute) setPendingHref(item.href);
+        }}
+        className={`group relative flex h-9 items-center justify-between rounded-lg px-2.5 text-[14px] transition-[background-color,color] duration-150 ${
+          isActive
+            ? "bg-[var(--brand-blue-soft)] font-medium text-[var(--brand-blue)]"
+            : "text-[var(--text-secondary)] hover:bg-[var(--brand-blue-soft)] hover:font-medium hover:text-[var(--brand-blue)]"
+        }`}
+      >
+        <span
+          aria-hidden="true"
+          className={`absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[var(--brand-blue)] transition-opacity duration-150 ${
+            isActive ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+          }`}
+        />
+        <span className="flex items-center gap-2.5">
+          <Icon
+            className={`h-4 w-4 transition-colors duration-150 ${
+              isActive
+                ? "text-[var(--brand-blue)]"
+                : "text-[var(--text-muted)] group-hover:text-[var(--brand-blue)]"
+            }`}
+            strokeWidth={1.5}
+          />
+          <span>{item.label}</span>
+        </span>
+        {badge > 0 && (
+          <span
+            className={`tabular-nums rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${
+              item.badgeKey === "handover"
+                ? "bg-amber-100 text-amber-800"
+                : "bg-[var(--brand-red-soft)] text-[var(--brand-red)]"
+            }`}
+          >
+            {badge}
+          </span>
+        )}
+      </Link>
+    );
+  };
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between bg-[var(--bg-canvas)] px-4 py-5">
@@ -320,94 +410,76 @@ export function AppShell({
         </button>
 
         {/* Primary navigation */}
-        <nav aria-label="Main navigation" className="space-y-1">
-          {visibleNav.map((item) => {
-            const Icon = item.icon;
-            const isCurrentRoute =
-              item.href === "/"
-                ? pathname === "/"
-                : pathname.startsWith(item.href);
-            const isPending = pendingHref === item.href;
-            const isActive = pendingHref ? isPending : isCurrentRoute;
-            const badge = 0;
-
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={() => {
-                  setMobileOpen(false);
-                  if (!isCurrentRoute) setPendingHref(item.href);
-                }}
-                className={`group relative flex h-9 items-center justify-between rounded-lg px-2.5 text-[14px] transition-[background-color,color] duration-150 ${
-                  isActive
-                    ? "bg-[var(--brand-blue-soft)] font-medium text-[var(--brand-blue)]"
-                    : "text-[var(--text-secondary)] hover:bg-[var(--brand-blue-soft)] hover:font-medium hover:text-[var(--brand-blue)]"
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[var(--brand-blue)] transition-opacity duration-150 ${
-                    isActive ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-                  }`}
-                />
-                <span className="flex items-center gap-2.5">
-                  <Icon
-                    className={`h-4 w-4 transition-colors duration-150 ${
-                      isActive
-                        ? "text-[var(--brand-blue)]"
-                        : "text-[var(--text-muted)] group-hover:text-[var(--brand-blue)]"
-                    }`}
-                    strokeWidth={1.5}
-                  />
-                  <span>{item.label}</span>
-                </span>
-                {badge > 0 && (
-                  <span className="tabular-nums rounded-full bg-[var(--brand-red-soft)] px-1.5 py-0.5 text-[12px] font-semibold text-[var(--brand-red)]">
-                    {badge}
-                  </span>
-                )}
-              </Link>
-            );
-          })}
-        </nav>
-
-        {/* Services */}
         <div className="space-y-1.5">
-          <div className="px-2.5 text-[13px] font-medium text-[var(--text-muted)]">
-            Services
+          <div className="px-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            {isAdmin ? "Workspace" : "My Work"}
           </div>
-          <div className="space-y-1">
-            {SERVICE_NAV.map((srv) => {
-              const Icon = srv.icon;
-              const count = serviceCounts?.[srv.key];
-              return (
-                <Link
-                  key={srv.key}
-                  href={`/pipeline?service=${srv.key}`}
-                  onClick={() => setMobileOpen(false)}
-                  className="group relative flex h-9 items-center justify-between rounded-lg px-2.5 text-[14px] text-[var(--text-secondary)] transition-[background-color,color] duration-150 hover:bg-[var(--brand-blue-soft)] hover:font-medium hover:text-[var(--brand-blue)]"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[var(--brand-blue)] opacity-0 transition-opacity duration-150 group-hover:opacity-100"
-                  />
-                  <span className="flex items-center gap-2.5">
-                    <Icon
-                      className="h-4 w-4 text-[var(--text-muted)] transition-colors duration-150 group-hover:text-[var(--brand-blue)]"
-                      strokeWidth={1.5}
+          <nav aria-label="Main navigation" className="space-y-1">
+            {WORKSPACE_NAV.map(renderNavLink)}
+          </nav>
+        </div>
+
+        {/* Admin Management */}
+        {isAdmin && (
+          <div className="space-y-1.5">
+            <div className="px-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Management
+            </div>
+            <nav aria-label="Admin navigation" className="space-y-1">
+              {ADMIN_NAV.map(renderNavLink)}
+            </nav>
+          </div>
+        )}
+
+        {/* Filter by Service (collapsible) */}
+        <div className="space-y-1.5">
+          <button
+            type="button"
+            onClick={() => setServicesCollapsed((prev) => !prev)}
+            aria-expanded={!servicesCollapsed}
+            className="flex w-full items-center gap-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+          >
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                servicesCollapsed ? "-rotate-90" : ""
+              }`}
+              strokeWidth={1.75}
+            />
+            <span>Filter by Service</span>
+          </button>
+          {!servicesCollapsed && (
+            <div className="animate-fade-in space-y-1">
+              {SERVICE_NAV.map((srv) => {
+                const Icon = srv.icon;
+                const count = serviceCounts?.[srv.key];
+                return (
+                  <Link
+                    key={srv.key}
+                    href={`/pipeline?service=${srv.key}`}
+                    onClick={() => setMobileOpen(false)}
+                    className="group relative flex h-9 items-center justify-between rounded-lg px-2.5 text-[14px] text-[var(--text-secondary)] transition-[background-color,color] duration-150 hover:bg-[var(--brand-blue-soft)] hover:font-medium hover:text-[var(--brand-blue)]"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[var(--brand-blue)] opacity-0 transition-opacity duration-150 group-hover:opacity-100"
                     />
-                    <span>{srv.label}</span>
-                  </span>
-                  {typeof count === "number" && (
-                    <span className="tabular-nums text-[13px] text-[var(--text-muted)] transition-colors duration-150 group-hover:text-[var(--brand-blue)]">
-                      {count}
+                    <span className="flex items-center gap-2.5">
+                      <Icon
+                        className="h-4 w-4 text-[var(--text-muted)] transition-colors duration-150 group-hover:text-[var(--brand-blue)]"
+                        strokeWidth={1.5}
+                      />
+                      <span>{srv.label}</span>
                     </span>
-                  )}
-                </Link>
-              );
-            })}
-          </div>
+                    {typeof count === "number" && (
+                      <span className="tabular-nums text-[13px] text-[var(--text-muted)] transition-colors duration-150 group-hover:text-[var(--brand-blue)]">
+                        {count}
+                      </span>
+                    )}
+                  </Link>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Sales Team (Admin only) */}

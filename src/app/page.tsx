@@ -143,6 +143,7 @@ export default function OverviewPage() {
   const untouchedCount = visibleLeads.filter(
     (l) => !l.firstContactedAt && !isClosedStage(l.stage)
   ).length;
+  const handoverCount = visibleLeads.filter((l) => l.handoverPending).length;
   const overdueCount = visibleLeads.filter(
     (l) =>
       nowMs > 0 &&
@@ -169,6 +170,7 @@ export default function OverviewPage() {
     <AppShell
       serviceCounts={serviceCounts}
       untouchedCount={untouchedCount}
+      handoverCount={handoverCount}
       overdueCount={overdueCount}
       onUserLoaded={setCurrentUser}
       onSelectLead={(id) => selectLead(id)}

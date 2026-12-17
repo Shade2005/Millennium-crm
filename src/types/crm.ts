@@ -59,6 +59,9 @@ export interface LeadSummaryDTO {
   slaBreached: boolean;
   slaPending: boolean;
   ageMinutes: number;
+  handoverPending?: boolean;
+  transferredFrom?: string | null;
+  transferredAt?: string | null;
 }
 
 export interface LeadDocumentDTO {

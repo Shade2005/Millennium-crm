@@ -204,6 +204,40 @@ export async function PATCH(
     .where(eq(leads.id, leadId))
     .returning();
 
+  if (
+    isAdmin &&
+    data.assignedAdvisorId !== undefined &&
+    data.assignedAdvisorId !== existing.assignedAdvisorId
+  ) {
+    const [prevAdv, nextAdv] = await Promise.all([
+      existing.assignedAdvisorId
+        ? db
+            .select({ name: advisors.name })
+            .from(advisors)
+            .where(eq(advisors.id, existing.assignedAdvisorId))
+            .limit(1)
+        : Promise.resolve([]),
+      data.assignedAdvisorId
+        ? db
+            .select({ name: advisors.name })
+            .from(advisors)
+            .where(eq(advisors.id, data.assignedAdvisorId))
+            .limit(1)
+        : Promise.resolve([]),
+    ]);
+    const prevName = prevAdv[0]?.name || null;
+    const nextName = nextAdv[0]?.name || "Unassigned";
+    await db.insert(activities).values({
+      leadId,
+      advisorId: auth.advisor.id,
+      type: "NOTE",
+      direction: "INTERNAL",
+      body: prevName
+        ? `Lead transferred from ${prevName} to ${nextName} by ${auth.advisor.name}.`
+        : `Lead assigned to ${nextName} by ${auth.advisor.name}.`,
+    });
+  }
+
   if (data.stage && data.stage !== existing.stage) {
     await db.insert(activities).values({
       leadId,

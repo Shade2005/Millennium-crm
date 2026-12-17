@@ -135,7 +135,35 @@ export async function GET(req: NextRequest) {
     number,
     { count: number; latestBody: string; latestAt: string }
   >();
+  // Track latest transfer event and latest non-system advisor follow-up per lead
+  const transferEventMap = new Map<
+    number,
+    { fromName: string | null; atMs: number; atIso: string }
+  >();
+  const latestHumanActMap = new Map<
+    number,
+    { advisorId: number | null; atMs: number }
+  >();
+
   for (const act of allActivities) {
+    const actMs = act.createdAt.getTime();
+    if (!transferEventMap.has(act.leadId)) {
+      const transferMatch = act.body.match(/^Lead transferred from (.+?) to /);
+      if (transferMatch) {
+        transferEventMap.set(act.leadId, {
+          fromName: transferMatch[1],
+          atMs: actMs,
+          atIso: act.createdAt.toISOString(),
+        });
+      }
+    }
+    if (!isSystemInternalActivity(act) && !latestHumanActMap.has(act.leadId)) {
+      latestHumanActMap.set(act.leadId, {
+        advisorId: act.advisorId,
+        atMs: actMs,
+      });
+    }
+
     if (!isAdmin && isSystemInternalActivity(act)) continue;
     const cur = activityMetaMap.get(act.leadId);
     if (!cur) {
@@ -172,6 +200,18 @@ export async function GET(req: NextRequest) {
       const slaBreached = !l.firstContactedAt && ageMinutes > 15;
       const slaPending = !l.firstContactedAt && ageMinutes <= 15;
 
+      const transfer = transferEventMap.get(l.id);
+      const latestHuman = latestHumanActMap.get(l.id);
+      const handoverPending = Boolean(
+        transfer &&
+          l.assignedAdvisorId &&
+          l.stage !== "Enrolled / Closed" &&
+          l.stage !== "Lost" &&
+          (!latestHuman ||
+            latestHuman.atMs < transfer.atMs ||
+            latestHuman.advisorId !== l.assignedAdvisorId)
+      );
+
       return {
         ...l,
         notes: visibleNotes,
@@ -183,6 +223,9 @@ export async function GET(req: NextRequest) {
         slaBreached,
         slaPending,
         ageMinutes,
+        handoverPending,
+        transferredFrom: handoverPending ? transfer?.fromName ?? null : null,
+        transferredAt: handoverPending ? transfer?.atIso ?? null : null,
       };
     })
     .filter((l) => {
