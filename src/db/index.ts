@@ -6,17 +6,25 @@ const globalForDb = globalThis as unknown as {
   pool: Pool | undefined;
 };
 
-const connectionString = process.env.DATABASE_URL;
+const rawConnectionString = process.env.DATABASE_URL;
 
-if (!connectionString) {
+if (!rawConnectionString) {
   throw new Error("DATABASE_URL environment variable is not set.");
 }
+
+// Supabase Session pooler (:5432) only allows 15 clients total and exhausts under Vercel serverless.
+// Automatically route Supabase pooler traffic through Transaction mode (:6543) which supports 200+ clients.
+const connectionString = rawConnectionString.includes("pooler.supabase.com:5432")
+  ? rawConnectionString.replace("pooler.supabase.com:5432", "pooler.supabase.com:6543")
+  : rawConnectionString;
 
 export const pool =
   globalForDb.pool ??
   new Pool({
     connectionString,
-    max: 10,
+    max: 3,
+    idleTimeoutMillis: 10000,
+    connectionTimeoutMillis: 10000,
     ssl:
       connectionString.includes("neon.tech") ||
       connectionString.includes("supabase.com") ||
