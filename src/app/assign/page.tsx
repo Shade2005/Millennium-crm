@@ -96,17 +96,34 @@ interface PendingLeadRow {
   } | null;
 }
 
+interface AssignSummaryDTO {
+  total: number;
+  unassigned: number;
+  unassignedManual: number;
+  unassignedMeta: number;
+  unassignedCsv: number;
+  byId: Record<string, number>;
+  totalAll: number;
+  totalUnassigned: number;
+  todayTotal: number;
+  todayUnassigned: number;
+  totalById: Record<string, number>;
+  todayById: Record<string, number>;
+}
+
 export default function AssignLeadsPage() {
   const { toast } = useToast();
   const autoAssignRefreshRef = useRef<Set<number>>(new Set());
 
   const [leads, setLeads] = useState<LeadSummaryDTO[]>([]);
+  const [totalMatching, setTotalMatching] = useState<number>(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [assignSummary, setAssignSummary] = useState<AssignSummaryDTO | null>(null);
   const hasActiveAutoAssignTimer = useMemo(
     () => leads.some((l) => !l.assignedAdvisorId && Boolean(l.autoAssignAt)),
     [leads]
   );
   const nowMs = useLiveClock(hasActiveAutoAssignTimer ? 1000 : 30_000);
-  const [visibleRowLimit, setVisibleRowLimit] = useState(50);
   const [pendingLeads, setPendingLeads] = useState<PendingLeadRow[]>([]);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>([]);
   const [verifyingId, setVerifyingId] = useState<number | null>(null);
@@ -126,6 +143,7 @@ export default function AssignLeadsPage() {
   const [timeFilter, setTimeFilter] = useState<"ALL" | "TODAY" | "24H" | "7D">("ALL");
   const [sortBy, setSortBy] = useState<"QUEUE" | "NEWEST">("NEWEST");
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [togglingPresenceId, setTogglingPresenceId] = useState<number | null>(null);
   const [bulkPresenceWorking, setBulkPresenceWorking] = useState(false);
   const [autoAwayEnabled, setAutoAwayEnabled] = useState(true);
@@ -139,37 +157,105 @@ export default function AssignLeadsPage() {
   const [dragOverAdvisorKey, setDragOverAdvisorKey] = useState<string | null>(null);
   const [dragOverRowId, setDragOverRowId] = useState<number | null>(null);
 
-  const loadAll = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const [lRes, aRes, pRes, avRes] = await Promise.all([
-        fetch("/api/leads"),
-        fetch("/api/advisors"),
-        fetch("/api/leads/pending"),
-        fetch("/api/advisors/availability"),
-      ]);
-      const [lJson, aJson, pJson, avJson] = await Promise.all([
-        lRes.json(),
-        aRes.json(),
-        pRes.ok ? pRes.json() : Promise.resolve({ pendingLeads: [] }),
-        avRes.ok ? avRes.json() : Promise.resolve({ schedule: { enabled: true } }),
-      ]);
-      const advList: AdvisorDTO[] = aJson.advisors ?? [];
-      setLeads(lJson.leads ?? []);
-      setPendingLeads(pJson.pendingLeads ?? []);
-      setAdvisors(advList);
-      if (avJson?.schedule && typeof avJson.schedule.enabled === "boolean") {
-        setAutoAwayEnabled(avJson.schedule.enabled);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search.trim()), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const buildLeadsQuery = useCallback(
+    (offset = 0) => {
+      const p = new URLSearchParams();
+      p.set("includeAssignSummary", "1");
+      p.set("limit", "50");
+      p.set("offset", String(offset));
+      p.set("sort", sortBy);
+      if (advisorFilter !== "ALL") p.set("advisorId", advisorFilter);
+      if (advisorFilter === "UNASSIGNED" && unassignedTab !== "ALL") {
+        p.set("unassignedTab", unassignedTab);
       }
-      setBulkAdvisorId((prev) => {
-        if (prev) return prev;
-        const firstSales = advList.find((a) => a.role !== "admin" && a.active);
-        return firstSales ? String(firstSales.id) : "";
+      if (serviceFilter !== "ALL") p.set("service", serviceFilter);
+      if (stageFilter !== "ALL") p.set("stage", stageFilter);
+      if (timeFilter !== "ALL") p.set("timeFilter", timeFilter);
+      if (debouncedSearch) p.set("search", debouncedSearch);
+      return `/api/leads?${p.toString()}`;
+    },
+    [
+      advisorFilter,
+      unassignedTab,
+      serviceFilter,
+      stageFilter,
+      timeFilter,
+      sortBy,
+      debouncedSearch,
+    ]
+  );
+
+  const loadAll = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      try {
+        const [lRes, aRes, pRes, avRes] = await Promise.all([
+          fetch(buildLeadsQuery(0)),
+          fetch("/api/advisors"),
+          fetch("/api/leads/pending"),
+          fetch("/api/advisors/availability"),
+        ]);
+        const [lJson, aJson, pJson, avJson] = await Promise.all([
+          lRes.json(),
+          aRes.json(),
+          pRes.ok ? pRes.json() : Promise.resolve({ pendingLeads: [] }),
+          avRes.ok ? avRes.json() : Promise.resolve({ schedule: { enabled: true } }),
+        ]);
+        const advList: AdvisorDTO[] = aJson.advisors ?? [];
+        setLeads(lJson.leads ?? []);
+        setTotalMatching(
+          typeof lJson.totalMatching === "number"
+            ? lJson.totalMatching
+            : (lJson.leads ?? []).length
+        );
+        if (lJson.assignSummary) {
+          setAssignSummary(lJson.assignSummary);
+        }
+        setPendingLeads(pJson.pendingLeads ?? []);
+        setAdvisors(advList);
+        if (avJson?.schedule && typeof avJson.schedule.enabled === "boolean") {
+          setAutoAwayEnabled(avJson.schedule.enabled);
+        }
+        setBulkAdvisorId((prev) => {
+          if (prev) return prev;
+          const firstSales = advList.find((a) => a.role !== "admin" && a.active);
+          return firstSales ? String(firstSales.id) : "";
+        });
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [buildLeadsQuery]
+  );
+
+  async function handleLoadMore() {
+    if (loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const res = await fetch(buildLeadsQuery(leads.length));
+      if (!res.ok) return;
+      const json = await res.json();
+      const nextRows: LeadSummaryDTO[] = json.leads ?? [];
+      setLeads((cur) => {
+        const seen = new Set(cur.map((x) => x.id));
+        const merged = [...cur];
+        for (const r of nextRows) {
+          if (!seen.has(r.id)) merged.push(r);
+        }
+        return merged;
       });
+      if (typeof json.totalMatching === "number") {
+        setTotalMatching(json.totalMatching);
+      }
     } finally {
-      if (!silent) setLoading(false);
+      setLoadingMore(false);
     }
-  }, []);
+  }
 
   async function handlePendingDecision(
     pending: PendingLeadRow,
@@ -246,132 +332,50 @@ export default function AssignLeadsPage() {
     [leads, hiddenLeadIds]
   );
 
-  const todayLeadCount = useMemo(
-    () => visibleLeads.filter((l) => isSameLocalDay(l.createdAt, nowMs)).length,
-    [visibleLeads, nowMs]
-  );
-
-  // Leads matching all filters except advisorFilter (so top cards reflect active stage/time/service filters)
-  const baseFilteredLeads = useMemo(() => {
-    return visibleLeads.filter((l) => {
-      if (serviceFilter !== "ALL" && l.service !== serviceFilter) return false;
-      if (stageFilter !== "ALL" && l.stage !== stageFilter) return false;
-      if (timeFilter === "TODAY" && nowMs > 0 && !isSameLocalDay(l.createdAt, nowMs)) {
-        return false;
-      }
-      if (timeFilter === "24H" && nowMs > 0) {
-        const createdMs = new Date(l.createdAt).getTime();
-        if (Number.isNaN(createdMs) || nowMs - createdMs > 24 * 3600_000) {
-          return false;
-        }
-      }
-      if (timeFilter === "7D" && nowMs > 0) {
-        const createdMs = new Date(l.createdAt).getTime();
-        if (Number.isNaN(createdMs) || nowMs - createdMs > 7 * 24 * 3600_000) {
-          return false;
-        }
-      }
-      if (search.trim()) {
-        const q = search.toLowerCase();
-        const hay =
-          `${l.fullName} ${l.phone} ${l.corridor} ${l.campaignName} ${l.language}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [visibleLeads, serviceFilter, stageFilter, timeFilter, search, nowMs]);
+  const todayLeadCount = assignSummary?.todayTotal ?? 0;
 
   const advisorCounts = useMemo(() => {
-    let unassigned = 0;
-    let unassignedManual = 0;
     const byId = new Map<number, number>();
-    for (const l of baseFilteredLeads) {
-      if (!l.assignedAdvisorId) {
-        unassigned += 1;
-      } else {
-        byId.set(l.assignedAdvisorId, (byId.get(l.assignedAdvisorId) ?? 0) + 1);
-      }
-    }
-
-    let totalUnassigned = 0;
     const totalById = new Map<number, number>();
-    let todayUnassigned = 0;
     const todayById = new Map<number, number>();
 
-    for (const l of visibleLeads) {
-      const isToday = nowMs > 0 && isSameLocalDay(l.createdAt, nowMs);
-      if (!l.assignedAdvisorId) {
-        totalUnassigned += 1;
-        if (!l.autoAssignAt) unassignedManual += 1;
-        if (isToday) todayUnassigned += 1;
-      } else {
-        totalById.set(l.assignedAdvisorId, (totalById.get(l.assignedAdvisorId) ?? 0) + 1);
-        if (isToday) {
-          todayById.set(l.assignedAdvisorId, (todayById.get(l.assignedAdvisorId) ?? 0) + 1);
-        }
+    if (assignSummary) {
+      for (const [k, v] of Object.entries(assignSummary.byId)) {
+        byId.set(Number(k), v);
+      }
+      for (const [k, v] of Object.entries(assignSummary.totalById)) {
+        totalById.set(Number(k), v);
+      }
+      for (const [k, v] of Object.entries(assignSummary.todayById)) {
+        todayById.set(Number(k), v);
       }
     }
 
     return {
-      total: baseFilteredLeads.length,
-      unassigned,
-      unassignedManual,
+      total: assignSummary?.total ?? visibleLeads.length,
+      unassigned: assignSummary?.unassigned ?? 0,
+      unassignedManual: assignSummary?.unassignedManual ?? 0,
       byId,
-      totalAll: visibleLeads.length,
-      totalUnassigned,
+      totalAll: assignSummary?.totalAll ?? visibleLeads.length,
+      totalUnassigned: assignSummary?.totalUnassigned ?? 0,
+      todayUnassigned: assignSummary?.todayUnassigned ?? 0,
       totalById,
-      todayUnassigned,
       todayById,
     };
-  }, [baseFilteredLeads, visibleLeads, nowMs]);
+  }, [assignSummary, visibleLeads.length]);
 
-  const unassignedBreakdown = useMemo(() => {
-    let meta = 0;
-    let manualCsv = 0;
-    for (const l of baseFilteredLeads) {
-      if (l.assignedAdvisorId === null) {
-        if (l.isManualUpload) manualCsv += 1;
-        else meta += 1;
-      }
-    }
-    return { total: meta + manualCsv, meta, manualCsv };
-  }, [baseFilteredLeads]);
-
-  const filteredLeads = useMemo(() => {
-    const list = baseFilteredLeads.filter((l) => {
-      if (advisorFilter === "UNASSIGNED") {
-        if (l.assignedAdvisorId !== null) return false;
-        if (unassignedTab === "META" && l.isManualUpload) return false;
-        if (unassignedTab === "MANUAL_CSV" && !l.isManualUpload) return false;
-      }
-      if (
-        advisorFilter !== "ALL" &&
-        advisorFilter !== "UNASSIGNED" &&
-        String(l.assignedAdvisorId) !== advisorFilter
-      ) {
-        return false;
-      }
-      return true;
-    });
-
-    if (sortBy === "NEWEST") {
-      return [...list].sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      );
-    }
-
-    return list;
-  }, [baseFilteredLeads, advisorFilter, unassignedTab, sortBy]);
-
-  useEffect(() => {
-    setVisibleRowLimit(50);
-  }, [advisorFilter, unassignedTab, serviceFilter, stageFilter, timeFilter, search, sortBy]);
-
-  const paginatedLeads = useMemo(
-    () => filteredLeads.slice(0, visibleRowLimit),
-    [filteredLeads, visibleRowLimit]
+  const unassignedBreakdown = useMemo(
+    () => ({
+      total: assignSummary?.unassigned ?? 0,
+      meta: assignSummary?.unassignedMeta ?? 0,
+      manualCsv: assignSummary?.unassignedCsv ?? 0,
+    }),
+    [assignSummary]
   );
+
+  // Leads are already filtered, sorted, and paginated on Supabase; keep visibleLeads for optimistic hide/delete
+  const filteredLeads = visibleLeads;
+  const paginatedLeads = visibleLeads;
 
   const allFilteredSelected =
     filteredLeads.length > 0 &&
@@ -445,6 +449,7 @@ export default function AssignLeadsPage() {
         message: `${targetLead.fullName} → ${targetName}`,
         tone: "success",
       });
+      loadAll(true);
     } catch {
       setLeads(prevLeads);
       toast({ message: "Network error assigning lead", tone: "danger" });
@@ -1405,7 +1410,7 @@ export default function AssignLeadsPage() {
               <span>Drag handle to re-order priority or drop onto an advisor card above</span>
             </div>
             <span className="tabular-nums">
-              Showing {paginatedLeads.length} of {filteredLeads.length} leads
+              Showing {paginatedLeads.length} of {totalMatching} leads
             </span>
           </div>
 
@@ -1596,14 +1601,17 @@ export default function AssignLeadsPage() {
                   </div>
                 );
               })}
-              {filteredLeads.length > visibleRowLimit && (
+              {totalMatching > leads.length && (
                 <div className="flex justify-center px-4 py-4">
                   <button
                     type="button"
-                    onClick={() => setVisibleRowLimit((n) => n + 50)}
-                    className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-4 py-2 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                    disabled={loadingMore}
+                    onClick={handleLoadMore}
+                    className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-4 py-2 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
                   >
-                    Load 50 more ({filteredLeads.length - visibleRowLimit} remaining)
+                    {loadingMore
+                      ? "Loading..."
+                      : `Load 50 more (${totalMatching - leads.length} remaining)`}
                   </button>
                 </div>
               )}

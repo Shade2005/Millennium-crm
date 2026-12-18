@@ -1,5 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, desc, eq, inArray, like, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  like,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { activities, advisors, leadDocuments, leads } from "@/db/schema";
@@ -51,6 +67,17 @@ const createLeadSchema = z.object({
   nextFollowupAt: z.string().nullable().optional(),
 });
 
+function getDubaiStartOfTodayUtc(): Date {
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Dubai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const [y, m, d] = fmt.format(new Date()).split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0) - 4 * 3600_000);
+}
+
 export async function GET(req: NextRequest) {
   const auth = await requireAuth();
   if (auth.error) return auth.error;
@@ -60,12 +87,25 @@ export async function GET(req: NextRequest) {
   const isAdmin = auth.advisor.role === "admin";
   const sp = req.nextUrl.searchParams;
   const serviceFilter = sp.get("service") as ServiceKey | "ALL" | null;
+  const stageFilter = sp.get("stage");
   const advisorFilter = sp.get("advisorId");
+  const unassignedTab = sp.get("unassignedTab"); // "ALL" | "META" | "MANUAL_CSV"
+  const timeFilter = sp.get("timeFilter"); // "ALL" | "TODAY" | "24H" | "7D"
+  const quickFilter = sp.get("quick"); // "ALL" | "HANDOVER" | "UNTOUCHED" | "MISSING_DOCS" | "RETAINER_PAID"
+  const sortParam = sp.get("sort"); // "NEWEST" | "QUEUE"
   const sourceFilter = sp.get("source") as LeadSource | "ALL" | null;
-  const search = (sp.get("search") || "").trim().toLowerCase();
+  const search = (sp.get("search") || "").trim();
   const slaFilter = sp.get("sla");
+  const includeAssignSummary = sp.get("includeAssignSummary") === "1";
+  const includePipelineSummary = sp.get("includePipelineSummary") === "1";
   const limitParam = Number(sp.get("limit") || 0);
-  const rowLimit = Number.isInteger(limitParam) && limitParam > 0 ? Math.min(limitParam, 10000) : null;
+  const offsetParam = Number(sp.get("offset") || 0);
+  const rowLimit =
+    Number.isInteger(limitParam) && limitParam > 0
+      ? Math.min(limitParam, 2000)
+      : null;
+  const rowOffset =
+    Number.isInteger(offsetParam) && offsetParam > 0 ? offsetParam : 0;
 
   const listCols = {
     id: leads.id,
@@ -91,26 +131,124 @@ export async function GET(req: NextRequest) {
     updatedAt: leads.updatedAt,
   };
 
-  // Strict RBAC: fetch lean lead columns & advisors first (notes loaded on demand in drawer)
-  const baseLeadQuery = isAdmin
-    ? db
-        .select(listCols)
-        .from(leads)
-        .where(eq(leads.approvalStatus, "APPROVED"))
-        .orderBy(asc(leads.sortOrder), desc(leads.createdAt))
-    : db
-        .select(listCols)
-        .from(leads)
-        .where(
-          and(
-            eq(leads.approvalStatus, "APPROVED"),
-            eq(leads.assignedAdvisorId, auth.advisor.id)
-          )
-        )
-        .orderBy(asc(leads.sortOrder), desc(leads.createdAt));
+  // Build base RBAC condition
+  const rbacConditions: SQL[] = [eq(leads.approvalStatus, "APPROVED")];
+  if (!isAdmin) {
+    rbacConditions.push(eq(leads.assignedAdvisorId, auth.advisor.id));
+  }
 
-  const [allLeads, allAdvisors] = await Promise.all([
-    rowLimit ? baseLeadQuery.limit(rowLimit) : baseLeadQuery,
+  // Non-advisor filters (used for both assign card counts and final list)
+  const nonAdvisorConditions: SQL[] = [...rbacConditions];
+  if (serviceFilter && serviceFilter !== "ALL") {
+    nonAdvisorConditions.push(eq(leads.service, serviceFilter));
+  }
+  if (stageFilter && stageFilter !== "ALL") {
+    nonAdvisorConditions.push(eq(leads.stage, stageFilter));
+  }
+  if (sourceFilter && sourceFilter !== "ALL") {
+    nonAdvisorConditions.push(eq(leads.source, sourceFilter));
+  }
+  if (timeFilter === "TODAY") {
+    nonAdvisorConditions.push(gte(leads.createdAt, getDubaiStartOfTodayUtc()));
+  } else if (timeFilter === "24H") {
+    nonAdvisorConditions.push(gte(leads.createdAt, new Date(Date.now() - 24 * 3600_000)));
+  } else if (timeFilter === "7D") {
+    nonAdvisorConditions.push(gte(leads.createdAt, new Date(Date.now() - 7 * 24 * 3600_000)));
+  }
+  if (slaFilter === "breach") {
+    nonAdvisorConditions.push(isNull(leads.firstContactedAt));
+  }
+  if (quickFilter === "UNTOUCHED") {
+    nonAdvisorConditions.push(
+      isNull(leads.firstContactedAt),
+      ne(leads.stage, "Lost"),
+      ne(leads.stage, "Enrolled / Closed")
+    );
+  } else if (quickFilter === "RETAINER_PAID") {
+    nonAdvisorConditions.push(
+      or(
+        gt(leads.retainerPaidAed, 0),
+        inArray(leads.stage, [
+          "Retainer Paid",
+          "Docs & Application",
+          "Processing / Filed",
+          "Enrolled / Closed",
+        ])
+      )!
+    );
+  }
+  if (search) {
+    const pattern = `%${search}%`;
+    nonAdvisorConditions.push(
+      or(
+        ilike(leads.fullName, pattern),
+        ilike(leads.phone, pattern),
+        ilike(leads.corridor, pattern),
+        ilike(leads.campaignName, pattern),
+        ilike(leads.language, pattern)
+      )!
+    );
+  }
+
+  // Full list conditions (including advisorFilter & unassignedTab)
+  const fullConditions: SQL[] = [...nonAdvisorConditions];
+  if (isAdmin && advisorFilter && advisorFilter !== "ALL") {
+    if (advisorFilter === "UNASSIGNED") {
+      fullConditions.push(isNull(leads.assignedAdvisorId));
+      if (unassignedTab === "META") {
+        fullConditions.push(
+          isNull(leads.createdByAdvisorId),
+          ne(leads.campaignName, "CSV Lead Import")
+        );
+      } else if (unassignedTab === "MANUAL_CSV") {
+        fullConditions.push(
+          or(
+            isNotNull(leads.createdByAdvisorId),
+            eq(leads.campaignName, "CSV Lead Import")
+          )!
+        );
+      }
+    } else {
+      const advIdNum = Number(advisorFilter);
+      if (Number.isInteger(advIdNum) && advIdNum > 0) {
+        fullConditions.push(eq(leads.assignedAdvisorId, advIdNum));
+      }
+    }
+  }
+
+  const orderByCols =
+    sortParam === "NEWEST"
+      ? [desc(leads.createdAt), desc(leads.id)]
+      : [asc(leads.sortOrder), desc(leads.createdAt)];
+
+  const whereFull = and(...fullConditions);
+  const whereNonAdv = and(...nonAdvisorConditions);
+  const whereRbac = and(...rbacConditions);
+
+  const leadsQueryBase = db
+    .select(listCols)
+    .from(leads)
+    .where(whereFull)
+    .orderBy(...orderByCols);
+
+  const dubaiTodayStart = getDubaiStartOfTodayUtc();
+
+  const [
+    allLeads,
+    [totalMatchRow],
+    allAdvisors,
+    assignFilteredRows,
+    assignAllRows,
+    pipelineStageRows,
+    pipelineServiceRows,
+  ] = await Promise.all([
+    rowLimit
+      ? leadsQueryBase.limit(rowLimit).offset(rowOffset)
+      : leadsQueryBase,
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(leads)
+      .where(whereFull),
     db
       .select({
         id: advisors.id,
@@ -119,11 +257,63 @@ export async function GET(req: NextRequest) {
         avatarColor: advisors.avatarColor,
       })
       .from(advisors),
+    includeAssignSummary
+      ? db
+          .select({
+            assignedAdvisorId: leads.assignedAdvisorId,
+            isManual: sql<boolean>`(${leads.createdByAdvisorId} IS NOT NULL OR ${leads.campaignName} = 'CSV Lead Import')`,
+            count: sql<number>`count(*)::int`,
+          })
+          .from(leads)
+          .where(whereNonAdv)
+          .groupBy(
+            leads.assignedAdvisorId,
+            sql`(${leads.createdByAdvisorId} IS NOT NULL OR ${leads.campaignName} = 'CSV Lead Import')`
+          )
+      : Promise.resolve([]),
+    includeAssignSummary
+      ? db
+          .select({
+            assignedAdvisorId: leads.assignedAdvisorId,
+            isToday: sql<boolean>`(${leads.createdAt} >= ${dubaiTodayStart})`,
+            isManualAutoEligible: sql<boolean>`(${leads.assignedAdvisorId} IS NULL AND ${leads.autoAssignAt} IS NULL AND ${leads.createdByAdvisorId} IS NULL)`,
+            count: sql<number>`count(*)::int`,
+          })
+          .from(leads)
+          .where(whereRbac)
+          .groupBy(
+            leads.assignedAdvisorId,
+            sql`(${leads.createdAt} >= ${dubaiTodayStart})`,
+            sql`(${leads.assignedAdvisorId} IS NULL AND ${leads.autoAssignAt} IS NULL AND ${leads.createdByAdvisorId} IS NULL)`
+          )
+      : Promise.resolve([]),
+    includePipelineSummary
+      ? db
+          .select({
+            stage: leads.stage,
+            untouched: sql<number>`count(*) FILTER (WHERE ${leads.firstContactedAt} IS NULL AND ${leads.stage} NOT IN ('Lost', 'Enrolled / Closed'))::int`,
+            retainerPaid: sql<number>`count(*) FILTER (WHERE ${leads.retainerPaidAed} > 0 OR ${leads.stage} IN ('Retainer Paid', 'Docs & Application', 'Processing / Filed', 'Enrolled / Closed'))::int`,
+            count: sql<number>`count(*)::int`,
+          })
+          .from(leads)
+          .where(whereFull)
+          .groupBy(leads.stage)
+      : Promise.resolve([]),
+    includePipelineSummary
+      ? db
+          .select({
+            service: leads.service,
+            count: sql<number>`count(*)::int`,
+          })
+          .from(leads)
+          .where(whereRbac)
+          .groupBy(leads.service)
+      : Promise.resolve([]),
   ]);
 
   const leadIds = allLeads.map((l) => l.id);
-  const scopeFilter = !isAdmin && leadIds.length > 0 ? inArray(activities.leadId, leadIds) : undefined;
-  const docScopeFilter = !isAdmin && leadIds.length > 0 ? inArray(leadDocuments.leadId, leadIds) : undefined;
+  const scopeFilter = leadIds.length > 0 ? inArray(activities.leadId, leadIds) : undefined;
+  const docScopeFilter = leadIds.length > 0 ? inArray(leadDocuments.leadId, leadIds) : undefined;
 
   const [allDocs, actCounts, transferRows, latestHumanRows] =
     leadIds.length === 0
@@ -303,35 +493,98 @@ export async function GET(req: NextRequest) {
       };
     })
     .filter((l) => {
-      if (serviceFilter && serviceFilter !== "ALL" && l.service !== serviceFilter) {
-        return false;
-      }
-      if (isAdmin && advisorFilter && advisorFilter !== "ALL") {
-        if (String(l.assignedAdvisorId) !== advisorFilter) return false;
-      }
-      if (sourceFilter && sourceFilter !== "ALL" && l.source !== sourceFilter) {
-        return false;
-      }
-      if (slaFilter === "breach" && !l.slaBreached && !l.slaPending) {
-        return false;
-      }
-      if (search) {
-        const hay = [
-          l.fullName,
-          l.phone,
-          l.corridor,
-          l.campaignName,
-          l.language,
-          l.notes,
-        ]
-          .join(" ")
-          .toLowerCase();
-        if (!hay.includes(search)) return false;
-      }
+      if (quickFilter === "HANDOVER" && !l.handoverPending) return false;
+      if (quickFilter === "MISSING_DOCS" && l.docSummary.missing === 0) return false;
       return true;
     });
 
-  return NextResponse.json({ leads: enriched });
+  let assignSummary = undefined;
+  if (includeAssignSummary) {
+    let total = 0;
+    let unassigned = 0;
+    let unassignedMeta = 0;
+    let unassignedCsv = 0;
+    const byId: Record<string, number> = {};
+    for (const r of assignFilteredRows) {
+      total += r.count;
+      if (r.assignedAdvisorId === null) {
+        unassigned += r.count;
+        if (r.isManual) unassignedCsv += r.count;
+        else unassignedMeta += r.count;
+      } else {
+        const k = String(r.assignedAdvisorId);
+        byId[k] = (byId[k] ?? 0) + r.count;
+      }
+    }
+
+    let totalAll = 0;
+    let totalUnassigned = 0;
+    let unassignedManual = 0;
+    let todayTotal = 0;
+    let todayUnassigned = 0;
+    const totalById: Record<string, number> = {};
+    const todayById: Record<string, number> = {};
+    for (const r of assignAllRows) {
+      totalAll += r.count;
+      if (r.isToday) todayTotal += r.count;
+      if (r.isManualAutoEligible) unassignedManual += r.count;
+      if (r.assignedAdvisorId === null) {
+        totalUnassigned += r.count;
+        if (r.isToday) todayUnassigned += r.count;
+      } else {
+        const k = String(r.assignedAdvisorId);
+        totalById[k] = (totalById[k] ?? 0) + r.count;
+        if (r.isToday) todayById[k] = (todayById[k] ?? 0) + r.count;
+      }
+    }
+
+    assignSummary = {
+      total,
+      unassigned,
+      unassignedManual,
+      unassignedMeta,
+      unassignedCsv,
+      byId,
+      totalAll,
+      totalUnassigned,
+      todayTotal,
+      todayUnassigned,
+      totalById,
+      todayById,
+    };
+  }
+
+  let pipelineSummary = undefined;
+  if (includePipelineSummary) {
+    const stageCounts: Record<string, number> = {};
+    let totalAll = 0;
+    let untouchedCount = 0;
+    let retainerPaidCount = 0;
+    for (const r of pipelineStageRows) {
+      stageCounts[r.stage] = (stageCounts[r.stage] ?? 0) + r.count;
+      totalAll += r.count;
+      untouchedCount += r.untouched;
+      retainerPaidCount += r.retainerPaid;
+    }
+    const serviceCounts: Partial<Record<ServiceKey, number>> = {};
+    for (const r of pipelineServiceRows) {
+      serviceCounts[r.service] = r.count;
+    }
+    pipelineSummary = {
+      totalAll,
+      stageCounts,
+      serviceCounts,
+      untouchedCount,
+      retainerPaidCount,
+    };
+  }
+
+  return NextResponse.json({
+    leads: enriched,
+    totalMatching: totalMatchRow?.count ?? enriched.length,
+    ...(assignSummary ? { assignSummary } : {}),
+    ...(pipelineSummary ? { pipelineSummary } : {}),
+  });
 }
 
 export async function POST(req: NextRequest) {

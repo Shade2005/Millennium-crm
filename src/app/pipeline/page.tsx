@@ -192,6 +192,15 @@ function PipelineContent() {
   const initialLeadParam = searchParams.get("lead");
 
   const [leads, setLeads] = useState<LeadSummaryDTO[]>([]);
+  const [totalMatching, setTotalMatching] = useState<number>(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [pipelineSummary, setPipelineSummary] = useState<{
+    totalAll: number;
+    stageCounts: Record<string, number>;
+    serviceCounts: Partial<Record<ServiceKey, number>>;
+    untouchedCount: number;
+    retainerPaidCount: number;
+  } | null>(null);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>([]);
   const [weeklyLeads, setWeeklyLeads] = useState<
     { day: string; prior: number; current: number }[]
@@ -204,6 +213,7 @@ function PipelineContent() {
   const [advisorId, setAdvisorId] = useState<string>(initialAdvisor);
   const [quickFilter, setQuickFilter] = useState<QuickFilterKey>("ALL");
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [viewMode, setViewMode] = useState<"kanban" | "table">("kanban");
   const [selectedLeadId, setSelectedLeadId] = useState<number | null>(
     initialLeadParam ? Number(initialLeadParam) || null : null
@@ -338,28 +348,84 @@ function PipelineContent() {
     }
   }, []);
 
-  const loadData = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search.trim()), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const buildPipelineLeadsUrl = useCallback(
+    (offset = 0, limit = 200) => {
+      const p = new URLSearchParams();
+      p.set("includePipelineSummary", "1");
+      p.set("limit", String(limit));
+      p.set("offset", String(offset));
+      p.set("sort", "NEWEST");
+      if (service !== "ALL") p.set("service", service);
+      if (advisorId !== "ALL") p.set("advisorId", advisorId);
+      if (quickFilter !== "ALL") p.set("quick", quickFilter);
+      if (debouncedSearch) p.set("search", debouncedSearch);
+      return `/api/leads?${p.toString()}`;
+    },
+    [service, advisorId, quickFilter, debouncedSearch]
+  );
+
+  const loadData = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      try {
+        const [lRes, aRes, dRes] = await Promise.all([
+          fetch(buildPipelineLeadsUrl(0, 200)),
+          fetch("/api/advisors"),
+          fetch("/api/dashboard"),
+        ]);
+        const [lJson, aJson, dJson] = await Promise.all([
+          lRes.json(),
+          aRes.json(),
+          dRes.json(),
+        ]);
+        setLeads(lJson.leads ?? []);
+        setTotalMatching(
+          typeof lJson.totalMatching === "number"
+            ? lJson.totalMatching
+            : (lJson.leads ?? []).length
+        );
+        if (lJson.pipelineSummary) {
+          setPipelineSummary(lJson.pipelineSummary);
+        }
+        setAdvisors(aJson.advisors ?? []);
+        setWeeklyLeads(dJson.weeklyLeads ?? []);
+        setSlaCompliancePct(dJson.kpis?.slaCompliancePct ?? 100);
+        setRetainersCollectedAed(dJson.kpis?.retainersCollectedAed ?? 0);
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [buildPipelineLeadsUrl]
+  );
+
+  async function handleLoadMoreServer() {
+    if (loadingMore) return;
+    setLoadingMore(true);
     try {
-      const [lRes, aRes, dRes] = await Promise.all([
-        fetch("/api/leads"),
-        fetch("/api/advisors"),
-        fetch("/api/dashboard"),
-      ]);
-      const [lJson, aJson, dJson] = await Promise.all([
-        lRes.json(),
-        aRes.json(),
-        dRes.json(),
-      ]);
-      setLeads(lJson.leads ?? []);
-      setAdvisors(aJson.advisors ?? []);
-      setWeeklyLeads(dJson.weeklyLeads ?? []);
-      setSlaCompliancePct(dJson.kpis?.slaCompliancePct ?? 100);
-      setRetainersCollectedAed(dJson.kpis?.retainersCollectedAed ?? 0);
+      const res = await fetch(buildPipelineLeadsUrl(leads.length, 150));
+      if (!res.ok) return;
+      const json = await res.json();
+      const nextRows: LeadSummaryDTO[] = json.leads ?? [];
+      setLeads((cur) => {
+        const seen = new Set(cur.map((x) => x.id));
+        const merged = [...cur];
+        for (const r of nextRows) {
+          if (!seen.has(r.id)) merged.push(r);
+        }
+        return merged;
+      });
+      if (typeof json.totalMatching === "number") {
+        setTotalMatching(json.totalMatching);
+      }
     } finally {
-      if (!silent) setLoading(false);
+      setLoadingMore(false);
     }
-  }, []);
+  }
 
   useEffect(() => {
     loadData();
@@ -376,13 +442,13 @@ function PipelineContent() {
     [leads, hiddenLeadIds]
   );
 
-  const serviceCounts = visibleLeads.reduce<Partial<Record<ServiceKey, number>>>(
-    (acc, l) => {
+  const serviceCounts = useMemo(() => {
+    if (pipelineSummary?.serviceCounts) return pipelineSummary.serviceCounts;
+    return visibleLeads.reduce<Partial<Record<ServiceKey, number>>>((acc, l) => {
       acc[l.service] = (acc[l.service] || 0) + 1;
       return acc;
-    },
-    {}
-  );
+    }, {});
+  }, [pipelineSummary, visibleLeads]);
 
   const filteredLeads = useMemo(() => {
     const list = visibleLeads.filter((l) => {
@@ -600,11 +666,11 @@ function PipelineContent() {
   ).length;
 
   const builtinCounts: Record<string, number> = {
-    "builtin-all": visibleLeads.length,
+    "builtin-all": pipelineSummary?.totalAll ?? visibleLeads.length,
     "builtin-handover": handoverCount,
-    "builtin-untouched": untouchedCount,
+    "builtin-untouched": pipelineSummary?.untouchedCount ?? untouchedCount,
     "builtin-missing-docs": missingDocsCount,
-    "builtin-retainer": retainerPaidCount,
+    "builtin-retainer": pipelineSummary?.retainerPaidCount ?? retainerPaidCount,
   };
 
   const allViews = [...BUILTIN_VIEWS, ...customViews];
@@ -940,7 +1006,7 @@ function PipelineContent() {
                         {col}
                       </h2>
                       <span className="tabular-nums inline-flex items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[13px] text-[var(--text-secondary)]">
-                        {colLeads.length}
+                        {pipelineSummary?.stageCounts?.[col] ?? colLeads.length}
                         <ArrowUpDown className="h-3 w-3 text-[var(--text-muted)]" strokeWidth={1.5} />
                       </span>
                     </div>
@@ -1119,18 +1185,30 @@ function PipelineContent() {
                           </article>
                         );
                       })}
-                      {colLeads.length > (columnLimits[col] ?? 40) && (
+                      {(colLeads.length > (columnLimits[col] ?? 40) ||
+                        (pipelineSummary?.stageCounts?.[col] ?? 0) > colLeads.length) && (
                         <button
                           type="button"
-                          onClick={() =>
-                            setColumnLimits((prev) => ({
-                              ...prev,
-                              [col]: (prev[col] ?? 40) + 40,
-                            }))
-                          }
-                          className="w-full rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] py-2 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-band)] hover:text-[var(--text-primary)]"
+                          disabled={loadingMore}
+                          onClick={() => {
+                            if (colLeads.length > (columnLimits[col] ?? 40)) {
+                              setColumnLimits((prev) => ({
+                                ...prev,
+                                [col]: (prev[col] ?? 40) + 40,
+                              }));
+                            } else {
+                              handleLoadMoreServer();
+                              setColumnLimits((prev) => ({
+                                ...prev,
+                                [col]: (prev[col] ?? 40) + 150,
+                              }));
+                            }
+                          }}
+                          className="w-full rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] py-2 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-band)] hover:text-[var(--text-primary)] disabled:opacity-50"
                         >
-                          Show 40 more ({colLeads.length - (columnLimits[col] ?? 40)} remaining)
+                          {loadingMore
+                            ? "Loading..."
+                            : `Show more (${Math.max(colLeads.length, pipelineSummary?.stageCounts?.[col] ?? colLeads.length) - Math.min(colLeads.length, columnLimits[col] ?? 40)} remaining)`}
                         </button>
                       )}
                     </div>
@@ -1261,14 +1339,24 @@ function PipelineContent() {
                 </tbody>
               </table>
             </div>
-            {filteredLeads.length > tableLimit && (
+            {(filteredLeads.length > tableLimit || totalMatching > leads.length) && (
               <div className="mt-4 flex justify-center">
                 <button
                   type="button"
-                  onClick={() => setTableLimit((n) => n + 50)}
-                  className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-4 py-2 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                  disabled={loadingMore}
+                  onClick={() => {
+                    if (filteredLeads.length > tableLimit) {
+                      setTableLimit((n) => n + 50);
+                    } else {
+                      handleLoadMoreServer();
+                      setTableLimit((n) => n + 150);
+                    }
+                  }}
+                  className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-4 py-2 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
                 >
-                  Load 50 more ({filteredLeads.length - tableLimit} remaining)
+                  {loadingMore
+                    ? "Loading..."
+                    : `Load more (${Math.max(filteredLeads.length, totalMatching) - Math.min(tableLimit, filteredLeads.length)} remaining)`}
                 </button>
               </div>
             )}

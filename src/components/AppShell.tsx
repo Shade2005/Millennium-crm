@@ -274,7 +274,7 @@ export function AppShell({
     pollSync();
     const interval = setInterval(() => {
       if (document.visibilityState === "visible") pollSync();
-    }, 30000);
+    }, 60000);
     const onVisibility = () => {
       if (document.visibilityState === "visible") pollSync();
     };
