@@ -261,31 +261,24 @@ export async function GET(req: NextRequest) {
       ? db
           .select({
             assignedAdvisorId: leads.assignedAdvisorId,
-            isManual: sql<boolean>`(${leads.createdByAdvisorId} IS NOT NULL OR ${leads.campaignName} = 'CSV Lead Import')`,
-            count: sql<number>`count(*)::int`,
+            totalCount: sql<number>`count(*)::int`,
+            manualCount: sql<number>`count(*) FILTER (WHERE ${leads.createdByAdvisorId} IS NOT NULL OR ${leads.campaignName} = 'CSV Lead Import')::int`,
           })
           .from(leads)
           .where(whereNonAdv)
-          .groupBy(
-            leads.assignedAdvisorId,
-            sql`(${leads.createdByAdvisorId} IS NOT NULL OR ${leads.campaignName} = 'CSV Lead Import')`
-          )
+          .groupBy(leads.assignedAdvisorId)
       : Promise.resolve([]),
     includeAssignSummary
       ? db
           .select({
             assignedAdvisorId: leads.assignedAdvisorId,
-            isToday: sql<boolean>`(${leads.createdAt} >= ${dubaiTodayStart})`,
-            isManualAutoEligible: sql<boolean>`(${leads.assignedAdvisorId} IS NULL AND ${leads.autoAssignAt} IS NULL AND ${leads.createdByAdvisorId} IS NULL)`,
-            count: sql<number>`count(*)::int`,
+            totalCount: sql<number>`count(*)::int`,
+            todayCount: sql<number>`count(*) FILTER (WHERE ${leads.createdAt} >= ${dubaiTodayStart})::int`,
+            manualAutoEligibleCount: sql<number>`count(*) FILTER (WHERE ${leads.assignedAdvisorId} IS NULL AND ${leads.autoAssignAt} IS NULL AND ${leads.createdByAdvisorId} IS NULL)::int`,
           })
           .from(leads)
           .where(whereRbac)
-          .groupBy(
-            leads.assignedAdvisorId,
-            sql`(${leads.createdAt} >= ${dubaiTodayStart})`,
-            sql`(${leads.assignedAdvisorId} IS NULL AND ${leads.autoAssignAt} IS NULL AND ${leads.createdByAdvisorId} IS NULL)`
-          )
+          .groupBy(leads.assignedAdvisorId)
       : Promise.resolve([]),
     includePipelineSummary
       ? db
@@ -506,14 +499,14 @@ export async function GET(req: NextRequest) {
     let unassignedCsv = 0;
     const byId: Record<string, number> = {};
     for (const r of assignFilteredRows) {
-      total += r.count;
+      total += r.totalCount;
       if (r.assignedAdvisorId === null) {
-        unassigned += r.count;
-        if (r.isManual) unassignedCsv += r.count;
-        else unassignedMeta += r.count;
+        unassigned += r.totalCount;
+        unassignedCsv += r.manualCount;
+        unassignedMeta += r.totalCount - r.manualCount;
       } else {
         const k = String(r.assignedAdvisorId);
-        byId[k] = (byId[k] ?? 0) + r.count;
+        byId[k] = (byId[k] ?? 0) + r.totalCount;
       }
     }
 
@@ -525,16 +518,16 @@ export async function GET(req: NextRequest) {
     const totalById: Record<string, number> = {};
     const todayById: Record<string, number> = {};
     for (const r of assignAllRows) {
-      totalAll += r.count;
-      if (r.isToday) todayTotal += r.count;
-      if (r.isManualAutoEligible) unassignedManual += r.count;
+      totalAll += r.totalCount;
+      todayTotal += r.todayCount;
+      unassignedManual += r.manualAutoEligibleCount;
       if (r.assignedAdvisorId === null) {
-        totalUnassigned += r.count;
-        if (r.isToday) todayUnassigned += r.count;
+        totalUnassigned += r.totalCount;
+        todayUnassigned += r.todayCount;
       } else {
         const k = String(r.assignedAdvisorId);
-        totalById[k] = (totalById[k] ?? 0) + r.count;
-        if (r.isToday) todayById[k] = (todayById[k] ?? 0) + r.count;
+        totalById[k] = (totalById[k] ?? 0) + r.totalCount;
+        todayById[k] = (todayById[k] ?? 0) + r.todayCount;
       }
     }
 
