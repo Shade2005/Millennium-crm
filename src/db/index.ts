@@ -17,7 +17,12 @@ export const pool =
   new Pool({
     connectionString,
     max: 10,
-    ssl: connectionString.includes("neon.tech") ? { rejectUnauthorized: false } : undefined,
+    ssl:
+      connectionString.includes("neon.tech") ||
+      connectionString.includes("supabase.com") ||
+      connectionString.includes("supabase.co")
+        ? { rejectUnauthorized: false }
+        : undefined,
   });
 
 if (process.env.NODE_ENV !== "production") {
