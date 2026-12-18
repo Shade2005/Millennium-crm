@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { activities, advisors, campaigns, leads } from "@/db/schema";
 import {
@@ -184,30 +184,37 @@ export async function findDuplicateLead(
   whatsapp?: string,
   email?: string
 ) {
-  const targetDigits = new Set(
-    [normalizePhoneDigits(phone), normalizePhoneDigits(whatsapp)].filter(
-      (d) => d.length >= 7 && d !== "971500000000"
+  const targetDigits = Array.from(
+    new Set(
+      [normalizePhoneDigits(phone), normalizePhoneDigits(whatsapp)].filter(
+        (d) => d.length >= 7 && d !== "971500000000"
+      )
     )
   );
   const targetEmail = (email || "").trim().toLowerCase();
 
-  if (targetDigits.size === 0 && !targetEmail) return null;
+  if (targetDigits.length === 0 && !targetEmail) return null;
 
-  const existing = await db.select().from(leads);
-  for (const row of existing) {
-    const pDigits = normalizePhoneDigits(row.phone);
-    const wDigits = normalizePhoneDigits(row.whatsapp);
-    if (
-      (pDigits && targetDigits.has(pDigits)) ||
-      (wDigits && targetDigits.has(wDigits))
-    ) {
-      return row;
-    }
-    if (targetEmail && row.email && row.email.trim().toLowerCase() === targetEmail) {
-      return row;
-    }
+  const conditions = [];
+  for (const digits of targetDigits) {
+    conditions.push(
+      sql`ltrim(regexp_replace(${leads.phone}, '\\D', '', 'g'), '0') = ltrim(${digits}, '0')`
+    );
+    conditions.push(
+      sql`ltrim(regexp_replace(${leads.whatsapp}, '\\D', '', 'g'), '0') = ltrim(${digits}, '0')`
+    );
   }
-  return null;
+  if (targetEmail) {
+    conditions.push(sql`lower(trim(${leads.email})) = ${targetEmail}`);
+  }
+
+  const [match] = await db
+    .select()
+    .from(leads)
+    .where(or(...conditions))
+    .limit(1);
+
+  return match ?? null;
 }
 
 export async function createLeadWithDefaults(input: CreateLeadInput) {

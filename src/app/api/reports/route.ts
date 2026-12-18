@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
 import { db } from "@/db";
 import { activities, advisors, leads } from "@/db/schema";
 import { getAwayAdvisorIds } from "@/lib/advisor-availability";
@@ -75,11 +75,41 @@ export async function GET(req: NextRequest) {
     return true;
   };
 
-  const [allLeads, allAdvisors, allActivities, awayIds] = await Promise.all([
+  const leadConditions = [eq(leads.approvalStatus, "APPROVED")];
+  if (serviceParam !== "ALL") {
+    leadConditions.push(eq(leads.service, serviceParam));
+  }
+  if (rangeStartMs !== null) {
+    leadConditions.push(gte(leads.createdAt, new Date(rangeStartMs)));
+  }
+  if (rangeEndMs !== null) {
+    leadConditions.push(lte(leads.createdAt, new Date(rangeEndMs)));
+  }
+
+  const actConditions = [];
+  if (rangeStartMs !== null) {
+    actConditions.push(gte(activities.createdAt, new Date(rangeStartMs)));
+  }
+  if (rangeEndMs !== null) {
+    actConditions.push(lte(activities.createdAt, new Date(rangeEndMs)));
+  }
+
+  const [serviceAndDateLeads, allAdvisors, rangeActivities, awayIds] = await Promise.all([
     db
-      .select()
+      .select({
+        id: leads.id,
+        fullName: leads.fullName,
+        phone: leads.phone,
+        service: leads.service,
+        stage: leads.stage,
+        assignedAdvisorId: leads.assignedAdvisorId,
+        firstContactedAt: leads.firstContactedAt,
+        retainerPaidAed: leads.retainerPaidAed,
+        dealValueAed: leads.dealValueAed,
+        createdAt: leads.createdAt,
+      })
       .from(leads)
-      .where(eq(leads.approvalStatus, "APPROVED")),
+      .where(and(...leadConditions)),
     db
       .select({
         id: advisors.id,
@@ -102,20 +132,40 @@ export async function GET(req: NextRequest) {
         createdAt: activities.createdAt,
       })
       .from(activities)
-      .orderBy(desc(activities.createdAt)),
+      .where(actConditions.length > 0 ? and(...actConditions) : undefined)
+      .orderBy(desc(activities.createdAt))
+      .limit(2000),
     getAwayAdvisorIds(),
   ]);
 
   const advisorMap = new Map(allAdvisors.map((a) => [a.id, a]));
-  const leadMap = new Map(allLeads.map((l) => [l.id, l]));
+  const leadMap = new Map(serviceAndDateLeads.map((l) => [l.id, l]));
+  const missingLeadIds = Array.from(
+    new Set(
+      rangeActivities
+        .map((a) => a.leadId)
+        .filter((id) => !leadMap.has(id))
+    )
+  );
+  if (missingLeadIds.length > 0) {
+    const extraLeads = await db
+      .select({
+        id: leads.id,
+        fullName: leads.fullName,
+        phone: leads.phone,
+        service: leads.service,
+        stage: leads.stage,
+        assignedAdvisorId: leads.assignedAdvisorId,
+        firstContactedAt: leads.firstContactedAt,
+        retainerPaidAed: leads.retainerPaidAed,
+        dealValueAed: leads.dealValueAed,
+        createdAt: leads.createdAt,
+      })
+      .from(leads)
+      .where(inArray(leads.id, missingLeadIds));
+    for (const l of extraLeads) leadMap.set(l.id, l);
+  }
   const salesAdvisors = allAdvisors.filter((a) => a.role !== "admin" && a.active);
-
-  // Leads filtered by service + date range (and advisor for summary KPIs)
-  const serviceAndDateLeads = allLeads.filter((l) => {
-    if (serviceParam !== "ALL" && l.service !== serviceParam) return false;
-    if (!inRange(l.createdAt)) return false;
-    return true;
-  });
 
   const scopedLeads =
     advisorParam === "ALL"
@@ -177,8 +227,7 @@ export async function GET(req: NextRequest) {
     createdAt: string;
   }[] = [];
 
-  for (const act of allActivities) {
-    if (!inRange(act.createdAt)) continue;
+  for (const act of rangeActivities) {
     if (!isHumanRemarkActivity(act)) continue;
 
     const lead = leadMap.get(act.leadId);
