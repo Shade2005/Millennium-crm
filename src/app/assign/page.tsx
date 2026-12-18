@@ -98,10 +98,15 @@ interface PendingLeadRow {
 
 export default function AssignLeadsPage() {
   const { toast } = useToast();
-  const nowMs = useLiveClock(1000);
   const autoAssignRefreshRef = useRef<Set<number>>(new Set());
 
   const [leads, setLeads] = useState<LeadSummaryDTO[]>([]);
+  const hasActiveAutoAssignTimer = useMemo(
+    () => leads.some((l) => !l.assignedAdvisorId && Boolean(l.autoAssignAt)),
+    [leads]
+  );
+  const nowMs = useLiveClock(hasActiveAutoAssignTimer ? 1000 : 30_000);
+  const [visibleRowLimit, setVisibleRowLimit] = useState(50);
   const [pendingLeads, setPendingLeads] = useState<PendingLeadRow[]>([]);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>([]);
   const [verifyingId, setVerifyingId] = useState<number | null>(null);
@@ -358,6 +363,15 @@ export default function AssignLeadsPage() {
 
     return list;
   }, [baseFilteredLeads, advisorFilter, unassignedTab, sortBy]);
+
+  useEffect(() => {
+    setVisibleRowLimit(50);
+  }, [advisorFilter, unassignedTab, serviceFilter, stageFilter, timeFilter, search, sortBy]);
+
+  const paginatedLeads = useMemo(
+    () => filteredLeads.slice(0, visibleRowLimit),
+    [filteredLeads, visibleRowLimit]
+  );
 
   const allFilteredSelected =
     filteredLeads.length > 0 &&
@@ -1390,7 +1404,9 @@ export default function AssignLeadsPage() {
               />
               <span>Drag handle to re-order priority or drop onto an advisor card above</span>
             </div>
-            <span className="tabular-nums">{filteredLeads.length} leads shown</span>
+            <span className="tabular-nums">
+              Showing {paginatedLeads.length} of {filteredLeads.length} leads
+            </span>
           </div>
 
           {loading ? (
@@ -1405,7 +1421,7 @@ export default function AssignLeadsPage() {
             </div>
           ) : (
             <div className="divide-y divide-[var(--border-hairline)]">
-              {filteredLeads.map((l, idx) => {
+              {paginatedLeads.map((l, idx) => {
                 const isChecked = selectedIds.has(l.id);
                 const isRowDropTarget = dragOverRowId === l.id && draggingLeadId !== l.id;
                 const isToday = isSameLocalDay(l.createdAt, nowMs);
@@ -1580,6 +1596,17 @@ export default function AssignLeadsPage() {
                   </div>
                 );
               })}
+              {filteredLeads.length > visibleRowLimit && (
+                <div className="flex justify-center px-4 py-4">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleRowLimit((n) => n + 50)}
+                    className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-4 py-2 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                  >
+                    Load 50 more ({filteredLeads.length - visibleRowLimit} remaining)
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

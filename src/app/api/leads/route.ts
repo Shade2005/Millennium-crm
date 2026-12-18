@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, like, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { activities, advisors, leadDocuments, leads } from "@/db/schema";
@@ -65,8 +65,8 @@ export async function GET(req: NextRequest) {
   const search = (sp.get("search") || "").trim().toLowerCase();
   const slaFilter = sp.get("sla");
 
-  // Strict RBAC + parallel queries in 1 round-trip
-  const [allLeads, allAdvisors, allDocs, allActivities] = await Promise.all([
+  // Strict RBAC: fetch leads & advisors first, then aggregate docs/activities in SQL
+  const [allLeads, allAdvisors] = await Promise.all([
     isAdmin
       ? db
           .select()
@@ -91,18 +91,65 @@ export async function GET(req: NextRequest) {
         avatarColor: advisors.avatarColor,
       })
       .from(advisors),
-    db.select().from(leadDocuments),
-    db
-      .select({
-        leadId: activities.leadId,
-        advisorId: activities.advisorId,
-        body: activities.body,
-        type: activities.type,
-        createdAt: activities.createdAt,
-      })
-      .from(activities)
-      .orderBy(desc(activities.createdAt)),
   ]);
+
+  const leadIds = allLeads.map((l) => l.id);
+  const scopeFilter = !isAdmin && leadIds.length > 0 ? inArray(activities.leadId, leadIds) : undefined;
+  const docScopeFilter = !isAdmin && leadIds.length > 0 ? inArray(leadDocuments.leadId, leadIds) : undefined;
+
+  const [allDocs, actCounts, transferRows, latestHumanRows] =
+    leadIds.length === 0
+      ? [[], [], [], []]
+      : await Promise.all([
+          docScopeFilter
+            ? db.select().from(leadDocuments).where(docScopeFilter)
+            : db.select().from(leadDocuments),
+          db
+            .select({
+              leadId: activities.leadId,
+              count: sql<number>`count(*)::int`,
+              latestAt: sql<Date>`max(${activities.createdAt})`,
+            })
+            .from(activities)
+            .where(scopeFilter)
+            .groupBy(activities.leadId),
+          db
+            .select({
+              leadId: activities.leadId,
+              body: activities.body,
+              createdAt: activities.createdAt,
+            })
+            .from(activities)
+            .where(
+              scopeFilter
+                ? and(scopeFilter, like(activities.body, "Lead transferred from %"))
+                : like(activities.body, "Lead transferred from %")
+            )
+            .orderBy(desc(activities.createdAt)),
+          db
+            .select({
+              leadId: activities.leadId,
+              advisorId: activities.advisorId,
+              createdAt: sql<Date>`max(${activities.createdAt})`,
+            })
+            .from(activities)
+            .where(
+              scopeFilter
+                ? and(
+                    scopeFilter,
+                    sql`${activities.advisorId} IS NOT NULL`,
+                    sql`${activities.body} NOT LIKE 'Lead transferred from %'`,
+                    sql`${activities.body} NOT LIKE 'Lead assigned to %'`
+                  )
+                : and(
+                    sql`${activities.advisorId} IS NOT NULL`,
+                    sql`${activities.body} NOT LIKE 'Lead transferred from %'`,
+                    sql`${activities.body} NOT LIKE 'Lead assigned to %'`
+                  )
+            )
+            .groupBy(activities.leadId, activities.advisorId),
+        ]);
+
   const advisorMap = new Map(allAdvisors.map((a) => [a.id, a]));
   const docSummaryMap = new Map<
     number,
@@ -135,45 +182,42 @@ export async function GET(req: NextRequest) {
     number,
     { count: number; latestBody: string; latestAt: string }
   >();
-  // Track latest transfer event and latest non-system advisor follow-up per lead
+  for (const row of actCounts) {
+    activityMetaMap.set(row.leadId, {
+      count: row.count,
+      latestBody: "",
+      latestAt: row.latestAt ? new Date(row.latestAt).toISOString() : new Date().toISOString(),
+    });
+  }
+
   const transferEventMap = new Map<
     number,
     { fromName: string | null; atMs: number; atIso: string }
   >();
+  for (const row of transferRows) {
+    if (transferEventMap.has(row.leadId)) continue;
+    const match = row.body.match(/^Lead transferred from (.+?) to /);
+    if (match) {
+      transferEventMap.set(row.leadId, {
+        fromName: match[1],
+        atMs: row.createdAt.getTime(),
+        atIso: row.createdAt.toISOString(),
+      });
+    }
+  }
+
   const latestHumanActMap = new Map<
     number,
     { advisorId: number | null; atMs: number }
   >();
-
-  for (const act of allActivities) {
-    const actMs = act.createdAt.getTime();
-    if (!transferEventMap.has(act.leadId)) {
-      const transferMatch = act.body.match(/^Lead transferred from (.+?) to /);
-      if (transferMatch) {
-        transferEventMap.set(act.leadId, {
-          fromName: transferMatch[1],
-          atMs: actMs,
-          atIso: act.createdAt.toISOString(),
-        });
-      }
-    }
-    if (!isSystemInternalActivity(act) && !latestHumanActMap.has(act.leadId)) {
-      latestHumanActMap.set(act.leadId, {
-        advisorId: act.advisorId,
-        atMs: actMs,
+  for (const row of latestHumanRows) {
+    const ms = new Date(row.createdAt).getTime();
+    const cur = latestHumanActMap.get(row.leadId);
+    if (!cur || ms > cur.atMs) {
+      latestHumanActMap.set(row.leadId, {
+        advisorId: row.advisorId,
+        atMs: ms,
       });
-    }
-
-    if (!isAdmin && isSystemInternalActivity(act)) continue;
-    const cur = activityMetaMap.get(act.leadId);
-    if (!cur) {
-      activityMetaMap.set(act.leadId, {
-        count: 1,
-        latestBody: act.body,
-        latestAt: act.createdAt.toISOString(),
-      });
-    } else {
-      cur.count += 1;
     }
   }
 

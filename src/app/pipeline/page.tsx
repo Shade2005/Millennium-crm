@@ -183,7 +183,8 @@ interface StageGatePrompt {
 function PipelineContent() {
   const searchParams = useSearchParams();
   const { toast } = useToast();
-  const nowMs = useLiveClock(1000);
+  // Tick every 30s (not 1s) so large pipelines stay smooth on all devices
+  const nowMs = useLiveClock(30_000);
 
   const initialService =
     (searchParams.get("service") as ServiceKey | "ALL" | null) || "ALL";
@@ -210,6 +211,8 @@ function PipelineContent() {
   const [hiddenLeadIds, setHiddenLeadIds] = useState<Set<number>>(new Set());
   const [addOpen, setAddOpen] = useState(searchParams.get("add") === "1");
   const [dragLeadId, setDragLeadId] = useState<number | null>(null);
+  const [columnLimits, setColumnLimits] = useState<Record<string, number>>({});
+  const [tableLimit, setTableLimit] = useState<number>(50);
   const kanbanScrollRef = useRef<HTMLDivElement>(null);
   const dragPointerXRef = useRef<number | null>(null);
 
@@ -943,7 +946,7 @@ function PipelineContent() {
                     </div>
 
                     <div className="scrollbar-hover-only flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-xl bg-[var(--bg-subtle)] p-2">
-                      {colLeads.map((card) => {
+                      {colLeads.slice(0, columnLimits[col] ?? 40).map((card) => {
                         const isSelected = selectedLeadId === card.id;
                         const liveSla = getLiveSlaState(
                           card.createdAt,
@@ -1116,6 +1119,20 @@ function PipelineContent() {
                           </article>
                         );
                       })}
+                      {colLeads.length > (columnLimits[col] ?? 40) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setColumnLimits((prev) => ({
+                              ...prev,
+                              [col]: (prev[col] ?? 40) + 40,
+                            }))
+                          }
+                          className="w-full rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] py-2 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-band)] hover:text-[var(--text-primary)]"
+                        >
+                          Show 40 more ({colLeads.length - (columnLimits[col] ?? 40)} remaining)
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -1144,7 +1161,7 @@ function PipelineContent() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-hairline)] text-[13px]">
-                  {filteredLeads.map((l) => (
+                  {filteredLeads.slice(0, tableLimit).map((l) => (
                     <tr
                       key={l.id}
                       onClick={() => selectLead(l.id)}
@@ -1244,6 +1261,17 @@ function PipelineContent() {
                 </tbody>
               </table>
             </div>
+            {filteredLeads.length > tableLimit && (
+              <div className="mt-4 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setTableLimit((n) => n + 50)}
+                  className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-4 py-2 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                >
+                  Load 50 more ({filteredLeads.length - tableLimit} remaining)
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

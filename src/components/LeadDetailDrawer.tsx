@@ -147,7 +147,7 @@ export function LeadDetailDrawer({
   const open = leadId !== null;
   useDialogLightDismiss(dialogRef, open, onClose);
   const { toast } = useToast();
-  const nowMs = useLiveClock(1000);
+  const nowMs = useLiveClock(15_000);
 
   const [lead, setLead] = useState<LeadSummaryDTO | null>(null);
   const [documents, setDocuments] = useState<LeadDocumentDTO[]>([]);
