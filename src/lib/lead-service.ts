@@ -31,6 +31,8 @@ export interface CreateLeadInput {
   nextFollowupAt?: string | null;
   initialMessage?: string;
   enableAutoAssignTimer?: boolean;
+  createdAt?: Date;
+  importedRemarks?: string[];
 }
 
 /**
@@ -254,6 +256,7 @@ export async function createLeadWithDefaults(input: CreateLeadInput) {
     typeof input.retainerPaidAed === "number" ? input.retainerPaidAed : 0;
 
   const isAlreadyContacted = stage !== "New Lead";
+  const effectiveCreatedAt = input.createdAt ?? new Date();
 
   const [created] = await db
     .insert(leads)
@@ -276,8 +279,10 @@ export async function createLeadWithDefaults(input: CreateLeadInput) {
       dealValueAed,
       retainerPaidAed,
       notes: (input.notes || "").trim(),
-      firstContactedAt: isAlreadyContacted ? new Date() : null,
+      firstContactedAt: isAlreadyContacted ? effectiveCreatedAt : null,
       nextFollowupAt: null,
+      createdAt: effectiveCreatedAt,
+      updatedAt: effectiveCreatedAt,
     })
     .returning();
 
@@ -292,18 +297,45 @@ export async function createLeadWithDefaults(input: CreateLeadInput) {
       ? `Lead captured via ${input.source} (${campaignName}). Pending manual assignment.`
       : `Lead captured via ${input.source} (${campaignName}). Routed for ${serviceDef.label}.`);
 
-  await db.insert(activities).values({
-    leadId: created.id,
-    advisorId: null,
-    type:
-      input.source === "WHATSAPP"
-        ? "WHATSAPP"
-        : input.source === "IG_DM"
-        ? "IG_DM"
-        : "NOTE",
-    direction: "INBOUND",
-    body: initialBody,
-  });
+  const activityRows: {
+    leadId: number;
+    advisorId: number | null;
+    type: "WHATSAPP" | "IG_DM" | "NOTE";
+    direction: "INBOUND" | "INTERNAL";
+    body: string;
+    createdAt: Date;
+  }[] = [
+    {
+      leadId: created.id,
+      advisorId: null,
+      type:
+        input.source === "WHATSAPP"
+          ? "WHATSAPP"
+          : input.source === "IG_DM"
+          ? "IG_DM"
+          : "NOTE",
+      direction: "INBOUND",
+      body: initialBody,
+      createdAt: effectiveCreatedAt,
+    },
+  ];
+
+  if (input.importedRemarks && input.importedRemarks.length > 0) {
+    input.importedRemarks.forEach((remark, idx) => {
+      const text = remark.trim();
+      if (!text) return;
+      activityRows.push({
+        leadId: created.id,
+        advisorId: assignedAdvisorId ?? input.createdByAdvisorId ?? null,
+        type: "NOTE",
+        direction: "INTERNAL",
+        body: text,
+        createdAt: new Date(effectiveCreatedAt.getTime() + (idx + 1) * 60_000),
+      });
+    });
+  }
+
+  await db.insert(activities).values(activityRows);
 
   return { ...created, isDuplicate: false as const };
 }

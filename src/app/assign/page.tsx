@@ -107,6 +107,8 @@ export default function AssignLeadsPage() {
   const [verifyingId, setVerifyingId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [importingCsv, setImportingCsv] = useState(false);
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [uploadTargetAdvisorId, setUploadTargetAdvisorId] = useState<string>("");
   const [autoAssigningId, setAutoAssigningId] = useState<number | null>(null);
   const [selectedLeadId, setSelectedLeadId] = useState<number | null>(null);
   const [hiddenLeadIds, setHiddenLeadIds] = useState<Set<number>>(new Set());
@@ -764,11 +766,19 @@ export default function AssignLeadsPage() {
 
     setImportingCsv(true);
     try {
+      const targetId = uploadTargetAdvisorId ? Number(uploadTargetAdvisorId) : null;
+      const targetName = targetId
+        ? salesAdvisors.find((a) => a.id === targetId)?.name || "advisor"
+        : "Unassigned";
       const csvText = await file.text();
       const res = await fetch("/api/import/csv", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "leads", csvText }),
+        body: JSON.stringify({
+          mode: "leads",
+          csvText,
+          targetAdvisorId: targetId,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -786,12 +796,17 @@ export default function AssignLeadsPage() {
       const skippedMsg =
         skippedNotes.length > 0 ? ` (skipped ${skippedNotes.join(", ")})` : "";
       toast({
-        message: `Imported ${data.importedCount} leads into Unassigned${skippedMsg}`,
+        message: `Imported ${data.importedCount} leads into ${targetName}${skippedMsg}`,
         tone: data.importedCount > 0 ? "success" : "default",
       });
+      setUploadModalOpen(false);
       if (data.importedCount > 0) {
-        setAdvisorFilter("UNASSIGNED");
-        setUnassignedTab("MANUAL_CSV");
+        if (targetId) {
+          setAdvisorFilter(String(targetId));
+        } else {
+          setAdvisorFilter("UNASSIGNED");
+          setUnassignedTab("MANUAL_CSV");
+        }
       }
       await loadAll(true);
     } catch {
@@ -853,21 +868,14 @@ export default function AssignLeadsPage() {
                 <span>Auto Assign All</span>
               </button>
             )}
-            <label
-              className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl bg-[var(--bg-obsidian)] px-4 text-[13px] font-medium text-white transition-opacity hover:opacity-90 ${
-                importingCsv ? "pointer-events-none opacity-60" : ""
-              }`}
+            <button
+              type="button"
+              onClick={() => setUploadModalOpen(true)}
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--bg-obsidian)] px-4 text-[13px] font-medium text-white transition-opacity hover:opacity-90"
             >
               <Upload className="h-4 w-4" strokeWidth={1.6} />
               <span>{importingCsv ? "Importing..." : "Upload"}</span>
-              <input
-                type="file"
-                accept=".csv,.tsv,text/csv,text/tab-separated-values"
-                onChange={handleLeadsCsvChange}
-                disabled={importingCsv}
-                className="sr-only"
-              />
-            </label>
+            </button>
           </div>
         </div>
 
@@ -1576,6 +1584,84 @@ export default function AssignLeadsPage() {
           )}
         </div>
       </div>
+
+      {uploadModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Upload leads CSV"
+          className="animate-fade-only fixed inset-0 z-[85] flex items-center justify-center bg-black/35 px-4 backdrop-blur-[2px]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !importingCsv) {
+              setUploadModalOpen(false);
+            }
+          }}
+        >
+          <div className="animate-modal-in w-full max-w-[440px] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
+                  Upload leads or advisor sheet
+                </h2>
+                <p className="mt-1 text-[12.5px] text-[var(--text-secondary)]">
+                  Auto-detects dates, stages, remarks, and skips duplicate phone/email leads.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={importingCsv}
+                onClick={() => setUploadModalOpen(false)}
+                aria-label="Close upload dialog"
+                className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-4 w-4" strokeWidth={1.6} />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              <div>
+                <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-secondary)]">
+                  Assign imported leads to
+                </label>
+                <SelectDropdown
+                  value={uploadTargetAdvisorId}
+                  onChange={setUploadTargetAdvisorId}
+                  ariaLabel="Target advisor for CSV upload"
+                  size="md"
+                  fullWidth
+                  options={[
+                    { value: "", label: "Unassigned (Manual CSV tab)" },
+                    ...salesAdvisors.map((a) => ({
+                      value: String(a.id),
+                      label: a.name,
+                      dotColor: a.avatarColor,
+                    })),
+                  ]}
+                />
+                <p className="mt-1.5 text-[11.5px] text-[var(--text-muted)]">
+                  Pick an advisor (e.g. Sakshi) to migrate their sheet directly into their Pipeline with all remarks & stages, or leave Unassigned for manual distribution.
+                </p>
+              </div>
+
+              <label
+                className={`mt-2 flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-[var(--bg-obsidian)] px-4 py-2.5 text-[13px] font-medium text-white transition-opacity hover:opacity-90 ${
+                  importingCsv ? "pointer-events-none opacity-60" : ""
+                }`}
+              >
+                <Upload className="h-4 w-4" strokeWidth={1.6} />
+                <span>{importingCsv ? "Importing leads..." : "Choose CSV file & import"}</span>
+                <input
+                  type="file"
+                  accept=".csv,.tsv,text/csv,text/tab-separated-values"
+                  onChange={handleLeadsCsvChange}
+                  disabled={importingCsv}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+          </div>
+        </div>
+      )}
 
       <LeadDetailDrawer
         leadId={selectedLeadId}

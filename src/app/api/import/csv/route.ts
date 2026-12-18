@@ -17,6 +17,7 @@ import {
   type ServiceKey,
 } from "@/lib/domain";
 import { createLeadWithDefaults } from "@/lib/lead-service";
+import { parseAdvisorSheetCsv } from "@/lib/sheet-csv-parser";
 
 function normalizePhone(raw: string | undefined): string {
   if (!raw) return "";
@@ -166,6 +167,10 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const csvText = String(body.csvText || "");
     const mode = (body.mode as "meta_ads" | "leads" | undefined) ?? "meta_ads";
+    const targetAdvisorId =
+      typeof body.targetAdvisorId === "number" && body.targetAdvisorId > 0
+        ? body.targetAdvisorId
+        : null;
 
     if (!csvText.trim()) {
       return NextResponse.json({ error: "CSV content is empty." }, { status: 400 });
@@ -269,19 +274,49 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Leads CSV import (supports headered CSVs, Meta Lead Ads exports, and headerless CSVs)
-    let leadRows = parsed.data;
+    // Leads CSV import (supports headered CSVs, Meta Lead Ads exports, and multi-section advisor sheets)
     if (!hasRecognizedLeadHeaders(parsed.meta.fields)) {
-      const rawParsed = Papa.parse<string[]>(csvText, {
-        header: false,
-        skipEmptyLines: true,
+      const sheetLeads = parseAdvisorSheetCsv(csvText);
+      const stageBreakdown: Record<string, number> = {};
+      for (const item of sheetLeads) {
+        const created = await createLeadWithDefaults({
+          fullName: item.fullName,
+          phone: item.phone,
+          whatsapp: item.whatsapp,
+          email: item.email,
+          service: item.service,
+          stage: item.stage,
+          source: "META_AD",
+          campaignName: targetAdvisorId ? "Advisor Sheet Import" : "CSV Lead Import",
+          corridor: item.corridor,
+          language: item.language,
+          assignedAdvisorId: targetAdvisorId,
+          createdByAdvisorId: auth.advisor.id,
+          enableAutoAssignTimer: false,
+          notes: item.notes,
+          createdAt: item.createdAt,
+          importedRemarks: item.remarks,
+        });
+        if (created.isDuplicate) {
+          skippedDuplicateCount += 1;
+        } else {
+          importedCount += 1;
+          stageBreakdown[item.stage] = (stageBreakdown[item.stage] ?? 0) + 1;
+        }
+      }
+
+      return NextResponse.json({
+        mode: "leads",
+        importedCount,
+        updatedCount,
+        skippedStartupCount,
+        skippedZeroSpendCount,
+        skippedDuplicateCount,
+        stageBreakdown,
       });
-      leadRows = rawParsed.data
-        .map(mapHeaderlessRowToRecord)
-        .filter((r): r is Record<string, string> => r !== null);
     }
 
-    for (const row of leadRows) {
+    for (const row of parsed.data) {
       const fullName = (
         row.fullName ||
         row.name ||
@@ -385,7 +420,7 @@ export async function POST(req: NextRequest) {
         campaignName: rawCampaign || "CSV Lead Import",
         corridor,
         language,
-        assignedAdvisorId: null,
+        assignedAdvisorId: targetAdvisorId,
         createdByAdvisorId: auth.advisor.id,
         enableAutoAssignTimer: false,
         notes,

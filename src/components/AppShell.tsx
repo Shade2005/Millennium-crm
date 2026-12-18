@@ -20,6 +20,7 @@ import {
   ChevronDown,
   ArrowLeftRight,
   Clock,
+  FileBarChart2,
 } from "lucide-react";
 import { CommandPalette } from "@/components/CommandPalette";
 import { AppShellSkeleton } from "@/components/Skeletons";
@@ -48,6 +49,7 @@ const WORKSPACE_NAV = [
 
 const ADMIN_NAV = [
   { href: "/assign", label: "Assign leads", icon: ArrowLeftRight },
+  { href: "/reports", label: "Reports", icon: FileBarChart2 },
   { href: "/campaigns", label: "Campaigns", icon: BarChart3 },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
