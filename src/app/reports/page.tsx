@@ -501,7 +501,7 @@ export default function AdminReportsPage() {
 
         {/* Individual Advisor Breakdown (8 clean columns) */}
         {advisorFilter === "ALL" && (
-          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
+          <section className="overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-5 py-4">
               <div>
                 <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
@@ -513,18 +513,18 @@ export default function AdminReportsPage() {
               </div>
             </div>
 
-            <div className="table-wrapper overflow-x-auto px-5 py-3">
+            <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead>
-                  <tr className="border-b border-[var(--border-hairline)] text-[12px] font-medium text-[var(--text-muted)]">
-                    <th className="py-2.5 pr-4">Advisor</th>
-                    <th className="py-2.5 px-3 text-right">Leads</th>
-                    <th className="py-2.5 px-3 text-right">New</th>
-                    <th className="py-2.5 px-3 text-right">Contacted</th>
-                    <th className="py-2.5 px-3 text-right">Qualified+</th>
-                    <th className="py-2.5 px-3 text-right">Lost</th>
-                    <th className="py-2.5 px-3 text-right">Remarks</th>
-                    <th className="py-2.5 pl-3 text-right">Retainer (AED)</th>
+                  <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 text-[12px] font-medium text-[var(--text-muted)]">
+                    <th className="py-3 pl-5 pr-4">Advisor</th>
+                    <th className="py-3 px-3 text-right">Leads</th>
+                    <th className="py-3 px-3 text-right">New</th>
+                    <th className="py-3 px-3 text-right">Contacted</th>
+                    <th className="py-3 px-3 text-right">Qualified+</th>
+                    <th className="py-3 px-3 text-right">Lost</th>
+                    <th className="py-3 px-3 text-right">Remarks</th>
+                    <th className="py-3 pl-3 pr-5 text-right">Retainer (AED)</th>
                   </tr>
                 </thead>
                 {loading ? (
@@ -544,7 +544,7 @@ export default function AdminReportsPage() {
                         onClick={() => setAdvisorFilter(String(row.id))}
                         className="cursor-pointer transition-colors hover:bg-[var(--bg-subtle)]"
                       >
-                        <td className="py-3 pr-4">
+                        <td className="py-3.5 pl-5 pr-4">
                           <div className="flex items-center gap-2.5">
                             <span
                               className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-medium text-white"
@@ -587,7 +587,7 @@ export default function AdminReportsPage() {
                         <td className="tabular-nums py-3 px-3 text-right font-medium text-[var(--text-primary)]">
                           {row.remarksLogged}
                         </td>
-                        <td className="tabular-nums py-3 pl-3 text-right">
+                        <td className="tabular-nums py-3.5 pl-3 pr-5 text-right">
                           <div className="font-semibold text-emerald-700">
                             {formatAed(row.retainerCollectedAed)}
                           </div>
