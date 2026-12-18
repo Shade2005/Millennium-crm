@@ -19,15 +19,29 @@ export async function GET() {
 
   const isAdmin = auth.advisor.role === "admin";
 
+  const leadSummaryCols = {
+    id: leads.id,
+    fullName: leads.fullName,
+    phone: leads.phone,
+    service: leads.service,
+    stage: leads.stage,
+    corridor: leads.corridor,
+    assignedAdvisorId: leads.assignedAdvisorId,
+    retainerPaidAed: leads.retainerPaidAed,
+    dealValueAed: leads.dealValueAed,
+    firstContactedAt: leads.firstContactedAt,
+    createdAt: leads.createdAt,
+  };
+
   const [allLeads, allAdvisors, allCampaigns, allDocs] = await Promise.all([
     isAdmin
       ? db
-          .select()
+          .select(leadSummaryCols)
           .from(leads)
           .where(eq(leads.approvalStatus, "APPROVED"))
           .orderBy(desc(leads.createdAt))
       : db
-          .select()
+          .select(leadSummaryCols)
           .from(leads)
           .where(
             and(
@@ -36,7 +50,18 @@ export async function GET() {
             )
           )
           .orderBy(desc(leads.createdAt)),
-    isAdmin ? db.select().from(advisors) : Promise.resolve([]),
+    isAdmin
+      ? db
+          .select({
+            id: advisors.id,
+            name: advisors.name,
+            title: advisors.title,
+            role: advisors.role,
+            avatarColor: advisors.avatarColor,
+            active: advisors.active,
+          })
+          .from(advisors)
+      : Promise.resolve([]),
     isAdmin ? db.select().from(campaigns) : Promise.resolve([]),
     db.select().from(leadDocuments),
   ]);

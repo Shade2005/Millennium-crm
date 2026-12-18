@@ -64,25 +64,53 @@ export async function GET(req: NextRequest) {
   const sourceFilter = sp.get("source") as LeadSource | "ALL" | null;
   const search = (sp.get("search") || "").trim().toLowerCase();
   const slaFilter = sp.get("sla");
+  const limitParam = Number(sp.get("limit") || 0);
+  const rowLimit = Number.isInteger(limitParam) && limitParam > 0 ? Math.min(limitParam, 10000) : null;
 
-  // Strict RBAC: fetch leads & advisors first, then aggregate docs/activities in SQL
-  const [allLeads, allAdvisors] = await Promise.all([
-    isAdmin
-      ? db
-          .select()
-          .from(leads)
-          .where(eq(leads.approvalStatus, "APPROVED"))
-          .orderBy(asc(leads.sortOrder), desc(leads.createdAt))
-      : db
-          .select()
-          .from(leads)
-          .where(
-            and(
-              eq(leads.approvalStatus, "APPROVED"),
-              eq(leads.assignedAdvisorId, auth.advisor.id)
-            )
+  const listCols = {
+    id: leads.id,
+    fullName: leads.fullName,
+    phone: leads.phone,
+    whatsapp: leads.whatsapp,
+    email: leads.email,
+    service: leads.service,
+    stage: leads.stage,
+    source: leads.source,
+    campaignId: leads.campaignId,
+    campaignName: leads.campaignName,
+    corridor: leads.corridor,
+    language: leads.language,
+    assignedAdvisorId: leads.assignedAdvisorId,
+    dealValueAed: leads.dealValueAed,
+    retainerPaidAed: leads.retainerPaidAed,
+    firstContactedAt: leads.firstContactedAt,
+    nextFollowupAt: leads.nextFollowupAt,
+    autoAssignAt: leads.autoAssignAt,
+    createdByAdvisorId: leads.createdByAdvisorId,
+    createdAt: leads.createdAt,
+    updatedAt: leads.updatedAt,
+  };
+
+  // Strict RBAC: fetch lean lead columns & advisors first (notes loaded on demand in drawer)
+  const baseLeadQuery = isAdmin
+    ? db
+        .select(listCols)
+        .from(leads)
+        .where(eq(leads.approvalStatus, "APPROVED"))
+        .orderBy(asc(leads.sortOrder), desc(leads.createdAt))
+    : db
+        .select(listCols)
+        .from(leads)
+        .where(
+          and(
+            eq(leads.approvalStatus, "APPROVED"),
+            eq(leads.assignedAdvisorId, auth.advisor.id)
           )
-          .orderBy(asc(leads.sortOrder), desc(leads.createdAt)),
+        )
+        .orderBy(asc(leads.sortOrder), desc(leads.createdAt));
+
+  const [allLeads, allAdvisors] = await Promise.all([
+    rowLimit ? baseLeadQuery.limit(rowLimit) : baseLeadQuery,
     db
       .select({
         id: advisors.id,
@@ -232,10 +260,10 @@ export async function GET(req: NextRequest) {
         missing: 0,
         expiringSoon: false,
       };
-      const visibleNotes = isAdmin ? l.notes : sanitizeNotesForAdvisor(l.notes);
+      const visibleNotes = "";
       const actMeta = activityMetaMap.get(l.id) ?? {
         count: 0,
-        latestBody: visibleNotes,
+        latestBody: "",
         latestAt: l.createdAt.toISOString(),
       };
       const ageMinutes = Math.floor(

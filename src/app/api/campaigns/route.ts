@@ -10,7 +10,15 @@ export async function GET() {
   if (auth.error) return auth.error;
   const [allCampaigns, allLeads] = await Promise.all([
     db.select().from(campaigns).orderBy(desc(campaigns.spendAed), campaigns.id),
-    db.select().from(leads),
+    db
+      .select({
+        campaignId: leads.campaignId,
+        campaignName: leads.campaignName,
+        service: leads.service,
+        stage: leads.stage,
+        retainerPaidAed: leads.retainerPaidAed,
+      })
+      .from(leads),
   ]);
 
   const enriched = allCampaigns.map((camp) => {

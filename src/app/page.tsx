@@ -101,7 +101,7 @@ export default function OverviewPage() {
     try {
       const [dRes, lRes, aRes] = await Promise.all([
         fetch("/api/dashboard"),
-        fetch("/api/leads"),
+        fetch("/api/leads?limit=60"),
         fetch("/api/advisors"),
       ]);
       const [dJson, lJson, aJson] = await Promise.all([

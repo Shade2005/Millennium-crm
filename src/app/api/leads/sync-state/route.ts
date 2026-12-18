@@ -23,7 +23,7 @@ export async function GET() {
         .from(leads)
         .where(eq(leads.approvalStatus, "APPROVED"))
         .orderBy(desc(leads.updatedAt))
-        .limit(100),
+        .limit(25),
       db
         .select({
           id: leads.id,
@@ -53,7 +53,7 @@ export async function GET() {
       )
     )
     .orderBy(desc(leads.updatedAt))
-    .limit(100);
+    .limit(25);
 
   return NextResponse.json({
     approvedLeads: approvedRows,
