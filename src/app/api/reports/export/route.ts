@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, desc, eq, gte, inArray, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, or } from "drizzle-orm";
 import { db } from "@/db";
 import { activities, advisors, leads } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
 import {
   isHumanRemarkActivity,
+  isImportedSheetRemark,
   type ServiceKey,
 } from "@/lib/domain";
 
@@ -80,8 +81,20 @@ export async function GET(req: NextRequest) {
     createdAt: leads.createdAt,
   };
 
+  const hasDateRange = rangeStartMs !== null || rangeEndMs !== null;
+
   // 1. Leads created in the selected date range
+  // When a specific date range is selected (e.g. Today / Yesterday / 7D), exclude bulk-imported
+  // historical sheet uploads from being pulled just because their upload timestamp fell on that day;
+  // they WILL still be included below if an advisor logged a real live CRM remark on them in range.
   const createdConditions = [eq(leads.approvalStatus, "APPROVED")];
+  if (hasDateRange) {
+    createdConditions.push(
+      isNull(leads.createdByAdvisorId),
+      ne(leads.campaignName, "CSV Lead Import"),
+      ne(leads.campaignName, "Advisor Sheet Import")
+    );
+  }
   if (advisorIdNum !== null) {
     createdConditions.push(eq(leads.assignedAdvisorId, advisorIdNum));
   }
@@ -95,8 +108,23 @@ export async function GET(req: NextRequest) {
     createdConditions.push(lte(leads.createdAt, new Date(rangeEndMs)));
   }
 
-  // 2. Activities logged in the selected date range (captures older leads that got a new remark in range)
-  const actRangeConditions = [];
+  // 2. Real CRM activities logged in the selected date range (scoped in SQL by advisor & service!)
+  const actRangeConditions = [
+    eq(leads.approvalStatus, "APPROVED"),
+    ne(activities.type, "STAGE_CHANGE"),
+    ne(activities.type, "DOCUMENT"),
+  ];
+  if (advisorIdNum !== null) {
+    actRangeConditions.push(
+      or(
+        eq(activities.advisorId, advisorIdNum),
+        eq(leads.assignedAdvisorId, advisorIdNum)
+      )!
+    );
+  }
+  if (serviceParam !== "ALL") {
+    actRangeConditions.push(eq(leads.service, serviceParam));
+  }
   if (rangeStartMs !== null) {
     actRangeConditions.push(gte(activities.createdAt, new Date(rangeStartMs)));
   }
@@ -120,9 +148,11 @@ export async function GET(req: NextRequest) {
         direction: activities.direction,
         body: activities.body,
         createdAt: activities.createdAt,
+        lead: leadCols,
       })
       .from(activities)
-      .where(actRangeConditions.length > 0 ? and(...actRangeConditions) : undefined)
+      .innerJoin(leads, eq(activities.leadId, leads.id))
+      .where(and(...actRangeConditions))
       .orderBy(desc(activities.createdAt))
       .limit(5000),
     db
@@ -133,32 +163,26 @@ export async function GET(req: NextRequest) {
   const advisorMap = new Map(allAdvisors.map((a) => [a.id, a.name]));
   const leadMap = new Map(createdLeads.map((l) => [l.id, l]));
 
-  // Find older leads that received a human remark during the selected date range
-  const remarkedLeadIds = Array.from(
-    new Set(
-      rangeActivities
-        .filter((a) => isHumanRemarkActivity(a) && !leadMap.has(a.leadId))
-        .map((a) => a.leadId)
-    )
-  );
-
-  if (remarkedLeadIds.length > 0) {
-    const extraConditions = [
-      eq(leads.approvalStatus, "APPROVED"),
-      inArray(leads.id, remarkedLeadIds),
-    ];
-    if (advisorIdNum !== null) {
-      extraConditions.push(eq(leads.assignedAdvisorId, advisorIdNum));
+  // Include any lead (including imported sheet leads) where an advisor logged a real live remark in range
+  for (const act of rangeActivities) {
+    const parentLead = act.lead;
+    if (hasDateRange && isImportedSheetRemark(act, parentLead)) {
+      continue;
     }
-    if (serviceParam !== "ALL") {
-      extraConditions.push(eq(leads.service, serviceParam));
+    const isManualCsvLead =
+      parentLead.createdByAdvisorId !== null ||
+      parentLead.campaignName === "CSV Lead Import" ||
+      parentLead.campaignName === "Advisor Sheet Import";
+    if (
+      !isHumanRemarkActivity(act, {
+        isManualCsvLead,
+        leadCreatedAt: parentLead.createdAt,
+      })
+    ) {
+      continue;
     }
-    const extraLeads = await db
-      .select(leadCols)
-      .from(leads)
-      .where(and(...extraConditions));
-    for (const l of extraLeads) {
-      leadMap.set(l.id, l);
+    if (!leadMap.has(parentLead.id)) {
+      leadMap.set(parentLead.id, parentLead);
     }
   }
 

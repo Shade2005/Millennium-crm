@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
+import { and, desc, eq, gte, lte, ne, or } from "drizzle-orm";
 import { db } from "@/db";
 import { activities, advisors, leads } from "@/db/schema";
 import { getAwayAdvisorIds } from "@/lib/advisor-availability";
@@ -7,6 +7,7 @@ import { requireAuth } from "@/lib/auth";
 import {
   isClosedStage,
   isHumanRemarkActivity,
+  isImportedSheetRemark,
   isRetainerOrLater,
   type ServiceKey,
 } from "@/lib/domain";
@@ -54,6 +55,11 @@ export async function GET(req: NextRequest) {
     return true;
   };
 
+  const advisorIdNum =
+    advisorParam !== "ALL" && Number.isInteger(Number(advisorParam))
+      ? Number(advisorParam)
+      : null;
+
   const leadConditions = [eq(leads.approvalStatus, "APPROVED")];
   if (!isAdmin) {
     leadConditions.push(eq(leads.assignedAdvisorId, auth.advisor.id));
@@ -68,7 +74,23 @@ export async function GET(req: NextRequest) {
     leadConditions.push(lte(leads.createdAt, new Date(rangeEndMs)));
   }
 
-  const actConditions = [];
+  // Scope activities directly in SQL (joined with leads) so advisor/service filters apply BEFORE limit(2000)
+  const actConditions = [
+    eq(leads.approvalStatus, "APPROVED"),
+    ne(activities.type, "STAGE_CHANGE"),
+    ne(activities.type, "DOCUMENT"),
+  ];
+  if (serviceParam !== "ALL") {
+    actConditions.push(eq(leads.service, serviceParam));
+  }
+  if (advisorIdNum !== null) {
+    actConditions.push(
+      or(
+        eq(activities.advisorId, advisorIdNum),
+        eq(leads.assignedAdvisorId, advisorIdNum)
+      )!
+    );
+  }
   if (rangeStartMs !== null) {
     actConditions.push(gte(activities.createdAt, new Date(rangeStartMs)));
   }
@@ -114,43 +136,24 @@ export async function GET(req: NextRequest) {
         direction: activities.direction,
         body: activities.body,
         createdAt: activities.createdAt,
+        leadName: leads.fullName,
+        leadPhone: leads.phone,
+        leadStage: leads.stage,
+        leadService: leads.service,
+        leadAssignedAdvisorId: leads.assignedAdvisorId,
+        leadCreatedByAdvisorId: leads.createdByAdvisorId,
+        leadCampaignName: leads.campaignName,
+        leadCreatedAt: leads.createdAt,
       })
       .from(activities)
-      .where(actConditions.length > 0 ? and(...actConditions) : undefined)
+      .innerJoin(leads, eq(activities.leadId, leads.id))
+      .where(and(...actConditions))
       .orderBy(desc(activities.createdAt))
       .limit(2000),
     getAwayAdvisorIds(),
   ]);
 
   const advisorMap = new Map(allAdvisors.map((a) => [a.id, a]));
-  const leadMap = new Map(serviceAndDateLeads.map((l) => [l.id, l]));
-  const missingLeadIds = Array.from(
-    new Set(
-      rangeActivities
-        .map((a) => a.leadId)
-        .filter((id) => !leadMap.has(id))
-    )
-  );
-  if (missingLeadIds.length > 0) {
-    const extraLeads = await db
-      .select({
-        id: leads.id,
-        fullName: leads.fullName,
-        phone: leads.phone,
-        campaignName: leads.campaignName,
-        createdByAdvisorId: leads.createdByAdvisorId,
-        service: leads.service,
-        stage: leads.stage,
-        assignedAdvisorId: leads.assignedAdvisorId,
-        firstContactedAt: leads.firstContactedAt,
-        retainerPaidAed: leads.retainerPaidAed,
-        dealValueAed: leads.dealValueAed,
-        createdAt: leads.createdAt,
-      })
-      .from(leads)
-      .where(inArray(leads.id, missingLeadIds));
-    for (const l of extraLeads) leadMap.set(l.id, l);
-  }
   const salesAdvisors = allAdvisors.filter((a) => a.role !== "admin" && a.active);
 
   const scopedLeads =
@@ -213,22 +216,32 @@ export async function GET(req: NextRequest) {
     createdAt: string;
   }[] = [];
 
+  const hasDateRange = rangeStartMs !== null || rangeEndMs !== null;
+
   for (const act of rangeActivities) {
-    const lead = leadMap.get(act.leadId);
-    if (!lead) continue;
+    const leadMeta = {
+      createdByAdvisorId: act.leadCreatedByAdvisorId,
+      campaignName: act.leadCampaignName,
+      createdAt: act.leadCreatedAt,
+    };
+    // Exclude bulk-imported historical sheet remarks from date-filtered daily views
+    if (hasDateRange && isImportedSheetRemark(act, leadMeta)) {
+      continue;
+    }
     const isManualCsvLead =
-      lead.createdByAdvisorId !== null || lead.campaignName === "CSV Lead Import";
+      act.leadCreatedByAdvisorId !== null ||
+      act.leadCampaignName === "CSV Lead Import" ||
+      act.leadCampaignName === "Advisor Sheet Import";
     if (
       !isHumanRemarkActivity(act, {
         isManualCsvLead,
-        leadCreatedAt: lead.createdAt,
+        leadCreatedAt: act.leadCreatedAt,
       })
     ) {
       continue;
     }
-    if (serviceParam !== "ALL" && lead.service !== serviceParam) continue;
 
-    const effectiveAdvisorId = act.advisorId ?? lead.assignedAdvisorId ?? null;
+    const effectiveAdvisorId = act.advisorId ?? act.leadAssignedAdvisorId ?? null;
     if (effectiveAdvisorId !== null) {
       remarkCountByAdvisor.set(
         effectiveAdvisorId,
@@ -239,7 +252,7 @@ export async function GET(req: NextRequest) {
     if (
       advisorParam !== "ALL" &&
       String(effectiveAdvisorId) !== advisorParam &&
-      String(lead.assignedAdvisorId) !== advisorParam
+      String(act.leadAssignedAdvisorId) !== advisorParam
     ) {
       continue;
     }
@@ -248,11 +261,11 @@ export async function GET(req: NextRequest) {
       const adv = effectiveAdvisorId ? advisorMap.get(effectiveAdvisorId) : null;
       remarks.push({
         id: act.id,
-        leadId: lead.id,
-        leadName: lead.fullName,
-        leadPhone: lead.phone,
-        leadStage: lead.stage,
-        leadService: lead.service,
+        leadId: act.leadId,
+        leadName: act.leadName,
+        leadPhone: act.leadPhone,
+        leadStage: act.leadStage,
+        leadService: act.leadService,
         advisorId: effectiveAdvisorId,
         advisorName: adv?.name || "Admin",
         advisorColor: adv?.avatarColor || "#181817",

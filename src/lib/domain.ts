@@ -641,6 +641,35 @@ export function isMetadataNoiseRemark(body?: string | null): boolean {
 }
 
 /**
+ * Returns true if an activity was auto-inserted during a historical CSV/sheet upload
+ * (saved at exact +1m, +2m, ... offsets from lead.createdAt) rather than logged live by an advisor.
+ */
+export function isImportedSheetRemark(
+  act: {
+    type: string;
+    createdAt?: Date | string | null;
+  },
+  lead: {
+    createdByAdvisorId: number | null;
+    campaignName: string;
+    createdAt?: Date | string | null;
+  }
+): boolean {
+  const isManualCsv =
+    lead.createdByAdvisorId !== null ||
+    lead.campaignName === "CSV Lead Import" ||
+    lead.campaignName === "Advisor Sheet Import";
+  if (!isManualCsv) return false;
+  if (act.type !== "NOTE") return false;
+  if (!act.createdAt || !lead.createdAt) return false;
+  const actMs = new Date(act.createdAt).getTime();
+  const leadMs = new Date(lead.createdAt).getTime();
+  if (Number.isNaN(actMs) || Number.isNaN(leadMs)) return false;
+  const diffMs = actMs - leadMs;
+  return diffMs >= 0 && diffMs <= 15 * 60_000 && diffMs % 60_000 === 0;
+}
+
+/**
  * Returns true ONLY for real human-written remarks/interactions (calls, WhatsApps,
  * meetings, emails, notes), excluding all system/routing/assignment/transfer/stage/doc logs
  * and CSV-imported demographic/location noise (e.g. "Kerala", "Bengal", "Filipino").
