@@ -243,7 +243,7 @@ export function LeadDetailDrawer({
   }, [open, prevLeadId, nextLeadId, onNavigateLead]);
 
   function startContactEdit() {
-    if (!lead) return;
+    if (!lead || !isAdmin) return;
     setEditPhone(lead.phone);
     setEditEmail(lead.email || "");
     setEditCorridor(lead.corridor);
@@ -253,7 +253,7 @@ export function LeadDetailDrawer({
 
   async function saveContactEdit(e: React.FormEvent) {
     e.preventDefault();
-    if (!lead) return;
+    if (!lead || !isAdmin) return;
     setEditingContact(false);
     await patchLead(
       {
@@ -702,7 +702,7 @@ export function LeadDetailDrawer({
                   )}
                 </div>
 
-                {!editingContact ? (
+                {!editingContact || !isAdmin ? (
                   <div className="mt-1 space-y-1 text-[13px] text-[var(--text-secondary)]">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span>{serviceDef?.label}</span>
@@ -716,15 +716,17 @@ export function LeadDetailDrawer({
                           <span className="truncate">{lead.email}</span>
                         </>
                       )}
-                      <button
-                        type="button"
-                        onClick={startContactEdit}
-                        title="Edit phone, email, corridor, or language inline"
-                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                      >
-                        <Pencil className="h-3 w-3" strokeWidth={1.5} />
-                        Edit
-                      </button>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={startContactEdit}
+                          title="Edit phone, email, corridor, or language inline"
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                        >
+                          <Pencil className="h-3 w-3" strokeWidth={1.5} />
+                          Edit
+                        </button>
+                      )}
                     </div>
                     <div
                       title={new Date(lead.createdAt).toLocaleString()}

@@ -420,6 +420,13 @@ export function AppShell({
           </div>
           <nav aria-label="Main navigation" className="space-y-1">
             {WORKSPACE_NAV.map(renderNavLink)}
+            {!isAdmin &&
+              renderNavLink({
+                href: "/reports",
+                label: "Reports",
+                icon: FileBarChart2,
+                badgeKey: null,
+              })}
           </nav>
         </div>
 

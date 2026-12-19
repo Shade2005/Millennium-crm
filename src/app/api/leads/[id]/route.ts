@@ -131,17 +131,35 @@ export async function PATCH(
   }
 
   const data = parsed.data;
+
+  // Sales advisors cannot edit lead identity or contact details
+  if (
+    !isAdmin &&
+    (data.fullName !== undefined ||
+      data.phone !== undefined ||
+      data.whatsapp !== undefined ||
+      data.email !== undefined ||
+      data.corridor !== undefined ||
+      data.language !== undefined ||
+      data.notes !== undefined)
+  ) {
+    return NextResponse.json(
+      { error: "Only admins can edit lead name or contact details." },
+      { status: 403 }
+    );
+  }
+
   const updates: Record<string, unknown> = { updatedAt: new Date() };
 
-  if (data.fullName !== undefined) updates.fullName = data.fullName.trim();
-  if (data.phone !== undefined) {
+  if (isAdmin && data.fullName !== undefined) updates.fullName = data.fullName.trim();
+  if (isAdmin && data.phone !== undefined) {
     updates.phone = data.phone.trim();
     if (data.whatsapp === undefined) {
       updates.whatsapp = data.phone.trim();
     }
   }
-  if (data.whatsapp !== undefined) updates.whatsapp = data.whatsapp.trim();
-  if (data.email !== undefined) updates.email = data.email.trim();
+  if (isAdmin && data.whatsapp !== undefined) updates.whatsapp = data.whatsapp.trim();
+  if (isAdmin && data.email !== undefined) updates.email = data.email.trim();
   if (data.stage !== undefined) updates.stage = data.stage;
   // Only admins can reassign leads to another advisor (also cancels any pending 45s auto-assign timer)
   if (isAdmin && data.assignedAdvisorId !== undefined) {
@@ -150,9 +168,9 @@ export async function PATCH(
   }
   if (data.dealValueAed !== undefined) updates.dealValueAed = data.dealValueAed;
   if (data.retainerPaidAed !== undefined) updates.retainerPaidAed = data.retainerPaidAed;
-  if (data.notes !== undefined) updates.notes = data.notes;
-  if (data.corridor !== undefined) updates.corridor = data.corridor;
-  if (data.language !== undefined) updates.language = data.language;
+  if (isAdmin && data.notes !== undefined) updates.notes = data.notes;
+  if (isAdmin && data.corridor !== undefined) updates.corridor = data.corridor;
+  if (isAdmin && data.language !== undefined) updates.language = data.language;
   if (data.nextFollowupAt !== undefined) {
     updates.nextFollowupAt = data.nextFollowupAt ? new Date(data.nextFollowupAt) : null;
   }

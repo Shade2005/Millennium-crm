@@ -89,7 +89,8 @@ export async function GET(req: NextRequest) {
   const serviceFilter = sp.get("service") as ServiceKey | "ALL" | null;
   const stageFilter = sp.get("stage");
   const advisorFilter = sp.get("advisorId");
-  const unassignedTab = sp.get("unassignedTab"); // "ALL" | "META" | "MANUAL_CSV"
+  const originFilter = sp.get("origin"); // "ALL" | "META" | "MANUAL_CSV"
+  const unassignedTab = sp.get("unassignedTab"); // legacy fallback: "ALL" | "META" | "MANUAL_CSV"
   const timeFilter = sp.get("timeFilter"); // "ALL" | "TODAY" | "24H" | "7D"
   const quickFilter = sp.get("quick"); // "ALL" | "HANDOVER" | "UNTOUCHED" | "MISSING_DOCS" | "RETAINER_PAID"
   const sortParam = sp.get("sort"); // "NEWEST" | "QUEUE"
@@ -190,23 +191,42 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  // Full list conditions (including advisorFilter & unassignedTab)
+  // Full list conditions (including originFilter, advisorFilter & legacy unassignedTab)
   const fullConditions: SQL[] = [...nonAdvisorConditions];
+  const effectiveOrigin =
+    originFilter === "META" || originFilter === "MANUAL_CSV" ? originFilter : null;
+
+  if (effectiveOrigin === "META") {
+    fullConditions.push(
+      isNull(leads.createdByAdvisorId),
+      ne(leads.campaignName, "CSV Lead Import")
+    );
+  } else if (effectiveOrigin === "MANUAL_CSV") {
+    fullConditions.push(
+      or(
+        isNotNull(leads.createdByAdvisorId),
+        eq(leads.campaignName, "CSV Lead Import")
+      )!
+    );
+  }
+
   if (isAdmin && advisorFilter && advisorFilter !== "ALL") {
     if (advisorFilter === "UNASSIGNED") {
       fullConditions.push(isNull(leads.assignedAdvisorId));
-      if (unassignedTab === "META") {
-        fullConditions.push(
-          isNull(leads.createdByAdvisorId),
-          ne(leads.campaignName, "CSV Lead Import")
-        );
-      } else if (unassignedTab === "MANUAL_CSV") {
-        fullConditions.push(
-          or(
-            isNotNull(leads.createdByAdvisorId),
-            eq(leads.campaignName, "CSV Lead Import")
-          )!
-        );
+      if (!effectiveOrigin) {
+        if (unassignedTab === "META") {
+          fullConditions.push(
+            isNull(leads.createdByAdvisorId),
+            ne(leads.campaignName, "CSV Lead Import")
+          );
+        } else if (unassignedTab === "MANUAL_CSV") {
+          fullConditions.push(
+            or(
+              isNotNull(leads.createdByAdvisorId),
+              eq(leads.campaignName, "CSV Lead Import")
+            )!
+          );
+        }
       }
     } else {
       const advIdNum = Number(advisorFilter);
@@ -273,7 +293,9 @@ export async function GET(req: NextRequest) {
           .select({
             assignedAdvisorId: leads.assignedAdvisorId,
             totalCount: sql<number>`count(*)::int`,
+            manualCount: sql<number>`count(*) FILTER (WHERE ${leads.createdByAdvisorId} IS NOT NULL OR ${leads.campaignName} = 'CSV Lead Import')::int`,
             todayCount: sql<number>`count(*) FILTER (WHERE ${leads.createdAt} >= ${dubaiTodayStart})::int`,
+            todayManualCount: sql<number>`count(*) FILTER (WHERE ${leads.createdAt} >= ${dubaiTodayStart} AND (${leads.createdByAdvisorId} IS NOT NULL OR ${leads.campaignName} = 'CSV Lead Import'))::int`,
             manualAutoEligibleCount: sql<number>`count(*) FILTER (WHERE ${leads.assignedAdvisorId} IS NULL AND ${leads.autoAssignAt} IS NULL AND ${leads.createdByAdvisorId} IS NULL)::int`,
           })
           .from(leads)
@@ -493,20 +515,36 @@ export async function GET(req: NextRequest) {
 
   let assignSummary = undefined;
   if (includeAssignSummary) {
+    const pickOriginCount = (allCnt: number, csvCnt: number) =>
+      effectiveOrigin === "META"
+        ? allCnt - csvCnt
+        : effectiveOrigin === "MANUAL_CSV"
+        ? csvCnt
+        : allCnt;
+
     let total = 0;
     let unassigned = 0;
     let unassignedMeta = 0;
     let unassignedCsv = 0;
+    let originAll = 0;
+    let originMeta = 0;
+    let originCsv = 0;
     const byId: Record<string, number> = {};
     for (const r of assignFilteredRows) {
-      total += r.totalCount;
+      const metaCnt = r.totalCount - r.manualCount;
+      originAll += r.totalCount;
+      originMeta += metaCnt;
+      originCsv += r.manualCount;
+
+      const activeCnt = pickOriginCount(r.totalCount, r.manualCount);
+      total += activeCnt;
       if (r.assignedAdvisorId === null) {
-        unassigned += r.totalCount;
+        unassigned += activeCnt;
         unassignedCsv += r.manualCount;
-        unassignedMeta += r.totalCount - r.manualCount;
+        unassignedMeta += metaCnt;
       } else {
         const k = String(r.assignedAdvisorId);
-        byId[k] = (byId[k] ?? 0) + r.totalCount;
+        byId[k] = (byId[k] ?? 0) + activeCnt;
       }
     }
 
@@ -518,16 +556,18 @@ export async function GET(req: NextRequest) {
     const totalById: Record<string, number> = {};
     const todayById: Record<string, number> = {};
     for (const r of assignAllRows) {
-      totalAll += r.totalCount;
-      todayTotal += r.todayCount;
+      const activeTotal = pickOriginCount(r.totalCount, r.manualCount);
+      const activeToday = pickOriginCount(r.todayCount, r.todayManualCount);
+      totalAll += activeTotal;
+      todayTotal += activeToday;
       unassignedManual += r.manualAutoEligibleCount;
       if (r.assignedAdvisorId === null) {
-        totalUnassigned += r.totalCount;
-        todayUnassigned += r.todayCount;
+        totalUnassigned += activeTotal;
+        todayUnassigned += activeToday;
       } else {
         const k = String(r.assignedAdvisorId);
-        totalById[k] = (totalById[k] ?? 0) + r.totalCount;
-        todayById[k] = (todayById[k] ?? 0) + r.todayCount;
+        totalById[k] = (totalById[k] ?? 0) + activeTotal;
+        todayById[k] = (todayById[k] ?? 0) + activeToday;
       }
     }
 
@@ -537,6 +577,9 @@ export async function GET(req: NextRequest) {
       unassignedManual,
       unassignedMeta,
       unassignedCsv,
+      originAll,
+      originMeta,
+      originCsv,
       byId,
       totalAll,
       totalUnassigned,

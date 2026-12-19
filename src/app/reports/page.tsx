@@ -5,11 +5,16 @@ import {
   Download,
   Search,
   Phone,
-  MessageSquare,
+  MessageCircle,
   Users,
-  StickyNote,
+  FileText,
   Mail,
   ArrowLeft,
+  Briefcase,
+  GraduationCap,
+  Globe,
+  Plane,
+  Clock,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { DateRangePicker } from "@/components/DateRangePicker";
@@ -121,24 +126,110 @@ function initials(name: string): string {
     .join("");
 }
 
-function RemarkTypeIcon({ type }: { type: string }) {
-  switch (type) {
-    case "CALL":
-      return <Phone className="h-3.5 w-3.5 text-sky-600" strokeWidth={1.6} />;
-    case "WHATSAPP":
-    case "IG_DM":
-      return <MessageSquare className="h-3.5 w-3.5 text-emerald-600" strokeWidth={1.6} />;
-    case "MEETING":
-      return <Users className="h-3.5 w-3.5 text-indigo-600" strokeWidth={1.6} />;
-    case "EMAIL":
-      return <Mail className="h-3.5 w-3.5 text-amber-600" strokeWidth={1.6} />;
-    default:
-      return <StickyNote className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.6} />;
+const AVATAR_GRADIENTS = [
+  "linear-gradient(135deg, #FDBA8C 0%, #F07167 100%)",
+  "linear-gradient(135deg, #93C5FD 0%, #3B82F6 100%)",
+  "linear-gradient(135deg, #6EE7B7 0%, #10B981 100%)",
+  "linear-gradient(135deg, #C4B5FD 0%, #7C3AED 100%)",
+  "linear-gradient(135deg, #FCD34D 0%, #F59E0B 100%)",
+  "linear-gradient(135deg, #F9A8D4 0%, #EC4899 100%)",
+];
+
+function getLeadAvatarGradient(name: string): string {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = (hash * 31 + name.charCodeAt(i)) | 0;
+  }
+  return AVATAR_GRADIENTS[Math.abs(hash) % AVATAR_GRADIENTS.length];
+}
+
+function getStagePillStyle(stage: string): { pill: string; dot: string } {
+  const s = stage.toLowerCase();
+  if (s === "contacted") {
+    return {
+      pill: "bg-emerald-50 text-emerald-700",
+      dot: "bg-emerald-500",
+    };
+  }
+  if (s === "new lead") {
+    return {
+      pill: "bg-amber-50 text-amber-700",
+      dot: "bg-amber-500",
+    };
+  }
+  if (s === "lost") {
+    return {
+      pill: "bg-rose-50 text-rose-700",
+      dot: "bg-rose-500",
+    };
+  }
+  if (s.includes("enrolled") || s.includes("closed")) {
+    return {
+      pill: "bg-emerald-100/80 text-emerald-800",
+      dot: "bg-emerald-600",
+    };
+  }
+  return {
+    pill: "bg-blue-50 text-blue-700",
+    dot: "bg-blue-500",
+  };
+}
+
+function ServicePillIcon({ service }: { service: ServiceKey }) {
+  switch (service) {
+    case "WORK":
+      return <Briefcase className="h-3 w-3 text-slate-500" strokeWidth={1.7} />;
+    case "STUDY":
+      return <GraduationCap className="h-3.5 w-3.5 text-slate-500" strokeWidth={1.7} />;
+    case "IMMIGRATION":
+      return <Globe className="h-3 w-3 text-slate-500" strokeWidth={1.7} />;
+    case "VISIT":
+      return <Plane className="h-3 w-3 text-slate-500" strokeWidth={1.7} />;
   }
 }
 
-export default function AdminReportsPage() {
-  const [preset, setPreset] = useState<DatePreset>("7D");
+function RemarkChannelIcon({ type, body }: { type: string; body: string }) {
+  if (type === "CALL") {
+    return <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" strokeWidth={1.75} />;
+  }
+  if (
+    type === "WHATSAPP" ||
+    type === "IG_DM" ||
+    /\b(whatsapp|whats\s*app|wa)\b/i.test(body)
+  ) {
+    return <MessageCircle className="h-3.5 w-3.5 shrink-0 text-slate-400" strokeWidth={1.75} />;
+  }
+  if (type === "MEETING") {
+    return <Users className="h-3.5 w-3.5 shrink-0 text-slate-400" strokeWidth={1.75} />;
+  }
+  if (type === "EMAIL") {
+    return <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" strokeWidth={1.75} />;
+  }
+  return <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" strokeWidth={1.75} />;
+}
+
+function AvatarBadgeIcon({ type }: { type: string }) {
+  switch (type) {
+    case "CALL":
+      return <Phone className="h-2.5 w-2.5 text-slate-500" strokeWidth={2} />;
+    case "WHATSAPP":
+    case "IG_DM":
+      return <MessageCircle className="h-2.5 w-2.5 text-slate-500" strokeWidth={2} />;
+    case "MEETING":
+      return <Users className="h-2.5 w-2.5 text-slate-500" strokeWidth={2} />;
+    case "EMAIL":
+      return <Mail className="h-2.5 w-2.5 text-slate-500" strokeWidth={2} />;
+    default:
+      return <FileText className="h-2.5 w-2.5 text-slate-500" strokeWidth={2} />;
+  }
+}
+
+export default function ReportsPage() {
+  const [currentUser, setCurrentUser] = useState<AdvisorDTO | null>(null);
+  const isAdmin = currentUser?.role === "admin";
+  const initializedRoleRef = React.useRef(false);
+
+  const [preset, setPreset] = useState<DatePreset>("TODAY");
   const [fromDate, setFromDate] = useState<string>("");
   const [toDate, setToDate] = useState<string>("");
   const [todayStr, setTodayStr] = useState<string>("");
@@ -154,16 +245,34 @@ export default function AdminReportsPage() {
   const [advisorBreakdown, setAdvisorBreakdown] = useState<AdvisorRow[]>([]);
   const [remarks, setRemarks] = useState<RemarkItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [exportingCsv, setExportingCsv] = useState(false);
   const [selectedLeadId, setSelectedLeadId] = useState<number | null>(null);
 
-  // Initialize default 7-day range on client mount (prerender-safe)
+  // Initialize Dubai today/yesterday on client mount (prerender-safe)
   useEffect(() => {
     const today = getDubaiDateOffset(0);
     const yesterday = getDubaiDateOffset(1);
     setTodayStr(today);
     setYesterdayStr(yesterday);
-    setFromDate(getDubaiDateOffset(6));
+    setFromDate(today);
     setToDate(today);
+  }, []);
+
+  const handleUserLoaded = useCallback((user: AdvisorDTO) => {
+    setCurrentUser(user);
+    if (!initializedRoleRef.current) {
+      initializedRoleRef.current = true;
+      const today = getDubaiDateOffset(0);
+      if (user.role === "admin") {
+        setPreset("7D");
+        setFromDate(getDubaiDateOffset(6));
+        setToDate(today);
+      } else {
+        setPreset("TODAY");
+        setFromDate(today);
+        setToDate(today);
+      }
+    }
   }, []);
 
   const applyPreset = (next: DatePreset) => {
@@ -200,7 +309,7 @@ export default function AdminReportsPage() {
 
         const [rRes, aRes] = await Promise.all([
           fetch(`/api/reports?${params.toString()}`),
-          fetch("/api/advisors"),
+          isAdmin ? fetch("/api/advisors") : Promise.resolve(null),
         ]);
         if (rRes.ok) {
           const data = await rRes.json();
@@ -208,7 +317,7 @@ export default function AdminReportsPage() {
           setAdvisorBreakdown(data.advisorBreakdown ?? []);
           setRemarks(data.remarks ?? []);
         }
-        if (aRes.ok) {
+        if (aRes && aRes.ok) {
           const aJson = await aRes.json();
           setAdvisors(aJson.advisors ?? []);
         }
@@ -216,14 +325,15 @@ export default function AdminReportsPage() {
         if (!silent) setLoading(false);
       }
     },
-    [fromDate, toDate, advisorFilter, serviceFilter]
+    [fromDate, toDate, advisorFilter, serviceFilter, isAdmin]
   );
 
   useEffect(() => {
-    // Wait until client mount initializes todayStr (or ALL preset)
+    // Wait until client mount initializes todayStr (or ALL preset) and auth resolves
+    if (!currentUser) return;
     if (!todayStr && preset !== "ALL") return;
     loadReport();
-  }, [loadReport, todayStr, preset]);
+  }, [loadReport, todayStr, preset, currentUser]);
 
   const salesAdvisors = useMemo(
     () => advisors.filter((a) => a.role !== "admin" && a.active !== false),
@@ -273,48 +383,38 @@ export default function AdminReportsPage() {
     return groups;
   }, [filteredRemarks, todayStr, yesterdayStr]);
 
-  function handleExportCsv() {
-    const headers = [
-      "Advisor",
-      "Status",
-      "Leads",
-      "New (Untouched)",
-      "Contacted",
-      "Qualified+",
-      "Lost",
-      "Remarks Logged",
-      "Retainer Collected (AED)",
-      "Pending (AED)",
-    ];
-    const rows = advisorBreakdown.map((a) => [
-      a.name,
-      a.onDuty ? "Present" : "Away",
-      a.leads,
-      a.untouched,
-      a.contacted,
-      a.qualifiedPlus,
-      a.lost,
-      a.remarksLogged,
-      a.retainerCollectedAed,
-      a.pendingBalanceAed,
-    ]);
-    const csv = [headers, ...rows]
-      .map((line) =>
-        line.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")
-      )
-      .join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `crm-report-${fromDate || "all"}-to-${toDate || "now"}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+  async function handleExportCsv() {
+    if (exportingCsv) return;
+    setExportingCsv(true);
+    try {
+      const params = new URLSearchParams();
+      if (fromDate) params.set("from", fromDate);
+      if (toDate) params.set("to", toDate);
+      if (isAdmin && advisorFilter !== "ALL") params.set("advisorId", advisorFilter);
+      if (serviceFilter !== "ALL") params.set("service", serviceFilter);
+
+      const res = await fetch(`/api/reports/export?${params.toString()}`);
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const cd = res.headers.get("Content-Disposition") || "";
+      const match = cd.match(/filename="([^"]+)"/);
+      const filename =
+        match?.[1] || `millennium-report-${fromDate || "all"}-to-${toDate || "now"}.csv`;
+
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setExportingCsv(false);
+    }
   }
 
   return (
     <AppShell
-      requireAdminPage
+      onUserLoaded={handleUserLoaded}
       onSelectLead={(id) => setSelectedLeadId(id)}
     >
       <div className="mx-auto w-full max-w-[1400px] space-y-6 px-6 py-7">
@@ -323,11 +423,13 @@ export default function AdminReportsPage() {
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-[24px] font-semibold tracking-[-0.02em]">
-                {selectedAdvisorObj
+                {!isAdmin
+                  ? "My Reports"
+                  : selectedAdvisorObj
                   ? `${selectedAdvisorObj.name} — Report`
                   : "Reports"}
               </h1>
-              {selectedAdvisorObj && (
+              {isAdmin && selectedAdvisorObj && (
                 <button
                   type="button"
                   onClick={() => setAdvisorFilter("ALL")}
@@ -339,18 +441,20 @@ export default function AdminReportsPage() {
               )}
             </div>
             <p className="text-[13px] text-[var(--text-muted)]">
-              Track total leads, retainers collected, individual advisor performance, and everyday remarks in one place
+              {isAdmin
+                ? "Track total leads, retainers collected, individual advisor performance, and everyday remarks in one place"
+                : "Track your leads, daily remarks, and download your report as CSV / Excel"}
             </p>
           </div>
 
           <button
             type="button"
             onClick={handleExportCsv}
-            disabled={loading || advisorBreakdown.length === 0}
+            disabled={loading || exportingCsv}
             className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-4 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:opacity-50"
           >
             <Download className="h-4 w-4" strokeWidth={1.6} />
-            <span>Export CSV</span>
+            <span>{exportingCsv ? "Exporting..." : "Download CSV"}</span>
           </button>
         </div>
 
@@ -405,20 +509,22 @@ export default function AdminReportsPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <SelectDropdown
-              value={advisorFilter}
-              onChange={setAdvisorFilter}
-              ariaLabel="Filter by advisor"
-              size="md"
-              options={[
-                { value: "ALL", label: "Overall Team" },
-                ...salesAdvisors.map((a) => ({
-                  value: String(a.id),
-                  label: a.name,
-                  dotColor: a.avatarColor,
-                })),
-              ]}
-            />
+            {isAdmin && (
+              <SelectDropdown
+                value={advisorFilter}
+                onChange={setAdvisorFilter}
+                ariaLabel="Filter by advisor"
+                size="md"
+                options={[
+                  { value: "ALL", label: "Overall Team" },
+                  ...salesAdvisors.map((a) => ({
+                    value: String(a.id),
+                    label: a.name,
+                    dotColor: a.avatarColor,
+                  })),
+                ]}
+              />
+            )}
             <SelectDropdown
               value={serviceFilter}
               onChange={(val) => setServiceFilter(val as ServiceKey | "ALL")}
@@ -499,8 +605,8 @@ export default function AdminReportsPage() {
           </div>
         </div>
 
-        {/* Individual Advisor Breakdown (8 clean columns) */}
-        {advisorFilter === "ALL" && (
+        {/* Individual Advisor Breakdown (8 clean columns, admin-only) */}
+        {isAdmin && advisorFilter === "ALL" && (
           <section className="overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-5 py-4">
               <div>
@@ -685,45 +791,77 @@ export default function AdminReportsPage() {
                       </span>
                     </div>
 
-                    <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)]">
-                      {group.items.map((item) => (
-                        <div
-                          key={item.id}
-                          onClick={() => setSelectedLeadId(item.leadId)}
-                          className="flex cursor-pointer flex-col gap-1.5 px-4 py-3 transition-colors hover:bg-[var(--bg-subtle)] sm:flex-row sm:items-start sm:justify-between sm:gap-4"
-                        >
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <RemarkTypeIcon type={item.type} />
-                              <span className="text-[13.5px] font-medium text-[var(--text-primary)]">
-                                {item.leadName}
-                              </span>
-                              <span className="rounded-md bg-[var(--bg-band)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
-                                {SERVICES[item.leadService].shortLabel}
-                              </span>
-                              <span className="rounded-md border border-[var(--border-hairline)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                                {item.leadStage}
+                    <div className="space-y-2.5">
+                      {group.items.map((item) => {
+                        const stageStyle = getStagePillStyle(item.leadStage);
+                        const initial = (item.leadName.trim()[0] || "?").toUpperCase();
+                        return (
+                          <div
+                            key={item.id}
+                            onClick={() => setSelectedLeadId(item.leadId)}
+                            className="flex cursor-pointer items-center gap-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 py-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all hover:border-[var(--border-strong)] hover:shadow-[0_2px_8px_rgba(15,23,42,0.05)]"
+                          >
+                            {/* Lead Initial Avatar + Activity Corner Badge */}
+                            <div className="relative shrink-0">
+                              <div
+                                className="flex h-10 w-10 items-center justify-center rounded-full text-[15px] font-semibold text-white shadow-2xs"
+                                style={{ background: getLeadAvatarGradient(item.leadName) }}
+                              >
+                                {initial}
+                              </div>
+                              <span className="absolute -bottom-0.5 -right-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-full border border-slate-200/90 bg-white shadow-2xs">
+                                <AvatarBadgeIcon type={item.type} />
                               </span>
                             </div>
-                            <p className="text-[13px] leading-relaxed text-[var(--text-secondary)]">
-                              {item.body}
-                            </p>
-                          </div>
 
-                          <div className="flex shrink-0 items-center gap-2.5 text-[12px] text-[var(--text-muted)] sm:flex-col sm:items-end sm:gap-1">
-                            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+                            {/* Center: Name + Service + Stage / Remark Body */}
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="truncate text-[14.5px] font-semibold text-[var(--text-primary)]">
+                                  {item.leadName}
+                                </span>
+                                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[12px] font-medium text-slate-700">
+                                  <ServicePillIcon service={item.leadService} />
+                                  {SERVICES[item.leadService].shortLabel}
+                                </span>
+                                <span
+                                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-medium ${stageStyle.pill}`}
+                                >
+                                  <span className={`h-1.5 w-1.5 rounded-full ${stageStyle.dot}`} />
+                                  {item.leadStage}
+                                </span>
+                              </div>
+                              <div className="flex items-start gap-1.5 text-[13.5px] leading-snug text-[var(--text-secondary)]">
+                                <span className="mt-0.5">
+                                  <RemarkChannelIcon type={item.type} body={item.body} />
+                                </span>
+                                <p className="min-w-0 break-words">{item.body}</p>
+                              </div>
+                            </div>
+
+                            {/* Right: Advisor Pill + Timestamp */}
+                            <div className="flex shrink-0 flex-col items-end justify-between gap-1.5 self-stretch py-0.5">
                               <span
-                                className="h-2 w-2 rounded-full"
-                                style={{ backgroundColor: item.advisorColor }}
-                              />
-                              {item.advisorName}
-                            </span>
-                            <span className="tabular-nums text-[11.5px]">
-                              {formatTimeDubai(item.createdAt)}
-                            </span>
+                                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-medium"
+                                style={{
+                                  backgroundColor: `${item.advisorColor}1A`,
+                                  color: item.advisorColor,
+                                }}
+                              >
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full"
+                                  style={{ backgroundColor: item.advisorColor }}
+                                />
+                                {item.advisorName}
+                              </span>
+                              <span className="inline-flex items-center gap-1 tabular-nums text-[12px] text-[var(--text-muted)]">
+                                <Clock className="h-3.5 w-3.5 opacity-65" strokeWidth={1.6} />
+                                {formatTimeDubai(item.createdAt)}
+                              </span>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 ))}
@@ -736,7 +874,7 @@ export default function AdminReportsPage() {
       <LeadDetailDrawer
         leadId={selectedLeadId}
         advisors={advisors}
-        isAdmin
+        isAdmin={isAdmin}
         onClose={() => setSelectedLeadId(null)}
         onUpdated={() => loadReport(true)}
       />

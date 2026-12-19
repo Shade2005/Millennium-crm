@@ -102,6 +102,9 @@ interface AssignSummaryDTO {
   unassignedManual: number;
   unassignedMeta: number;
   unassignedCsv: number;
+  originAll: number;
+  originMeta: number;
+  originCsv: number;
   byId: Record<string, number>;
   totalAll: number;
   totalUnassigned: number;
@@ -136,8 +139,8 @@ export default function AssignLeadsPage() {
   const [hiddenLeadIds, setHiddenLeadIds] = useState<Set<number>>(new Set());
 
   // Filters
+  const [originFilter, setOriginFilter] = useState<"ALL" | "META" | "MANUAL_CSV">("ALL");
   const [advisorFilter, setAdvisorFilter] = useState<string>("ALL");
-  const [unassignedTab, setUnassignedTab] = useState<"ALL" | "META" | "MANUAL_CSV">("ALL");
   const [serviceFilter, setServiceFilter] = useState<ServiceKey | "ALL">("ALL");
   const [stageFilter, setStageFilter] = useState<string>("ALL");
   const [timeFilter, setTimeFilter] = useState<"ALL" | "TODAY" | "24H" | "7D">("ALL");
@@ -169,10 +172,8 @@ export default function AssignLeadsPage() {
       p.set("limit", "50");
       p.set("offset", String(offset));
       p.set("sort", sortBy);
+      if (originFilter !== "ALL") p.set("origin", originFilter);
       if (advisorFilter !== "ALL") p.set("advisorId", advisorFilter);
-      if (advisorFilter === "UNASSIGNED" && unassignedTab !== "ALL") {
-        p.set("unassignedTab", unassignedTab);
-      }
       if (serviceFilter !== "ALL") p.set("service", serviceFilter);
       if (stageFilter !== "ALL") p.set("stage", stageFilter);
       if (timeFilter !== "ALL") p.set("timeFilter", timeFilter);
@@ -180,8 +181,8 @@ export default function AssignLeadsPage() {
       return `/api/leads?${p.toString()}`;
     },
     [
+      originFilter,
       advisorFilter,
-      unassignedTab,
       serviceFilter,
       stageFilter,
       timeFilter,
@@ -364,13 +365,13 @@ export default function AssignLeadsPage() {
     };
   }, [assignSummary, visibleLeads.length]);
 
-  const unassignedBreakdown = useMemo(
+  const originCounts = useMemo(
     () => ({
-      total: assignSummary?.unassigned ?? 0,
-      meta: assignSummary?.unassignedMeta ?? 0,
-      manualCsv: assignSummary?.unassignedCsv ?? 0,
+      all: assignSummary?.originAll ?? visibleLeads.length,
+      meta: assignSummary?.originMeta ?? 0,
+      manualCsv: assignSummary?.originCsv ?? 0,
     }),
-    [assignSummary]
+    [assignSummary, visibleLeads.length]
   );
 
   // Leads are already filtered, sorted, and paginated on Supabase; keep visibleLeads for optimistic hide/delete
@@ -820,11 +821,11 @@ export default function AssignLeadsPage() {
       });
       setUploadModalOpen(false);
       if (data.importedCount > 0) {
+        setOriginFilter("MANUAL_CSV");
         if (targetId) {
           setAdvisorFilter(String(targetId));
         } else {
           setAdvisorFilter("UNASSIGNED");
-          setUnassignedTab("MANUAL_CSV");
         }
       }
       await loadAll(true);
@@ -896,6 +897,63 @@ export default function AssignLeadsPage() {
               <span>{importingCsv ? "Importing..." : "Upload"}</span>
             </button>
           </div>
+        </div>
+
+        {/* Main Source Filter: All Leads vs Meta Leads vs Manual CSV */}
+        <div
+          role="tablist"
+          aria-label="Filter leads by source"
+          className="flex flex-wrap items-center gap-2"
+        >
+          {(
+            [
+              {
+                key: "ALL",
+                label: "All Leads",
+                count: originCounts.all,
+              },
+              {
+                key: "META",
+                label: "Meta Leads",
+                count: originCounts.meta,
+              },
+              {
+                key: "MANUAL_CSV",
+                label: "Manual CSV",
+                count: originCounts.manualCsv,
+              },
+            ] as const
+          ).map((tab) => {
+            const active = originFilter === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => {
+                  setOriginFilter(tab.key);
+                  setSelectedIds(new Set());
+                }}
+                className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-[13px] font-medium transition-colors ${
+                  active
+                    ? "border-[var(--bg-obsidian)] bg-[var(--bg-obsidian)] text-white"
+                    : "border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`tabular-nums rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${
+                    active
+                      ? "bg-white/20 text-white"
+                      : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+                  }`}
+                >
+                  {tab.count.toLocaleString()}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Pending Admin Verification Queue (Sales Advisor submissions) */}
@@ -1194,56 +1252,6 @@ export default function AssignLeadsPage() {
           })}
           </div>
         </div>
-
-        {/* Unassigned Sub-Tabs: Meta Leads vs Manual CSV */}
-        {advisorFilter === "UNASSIGNED" && (
-          <div className="flex flex-wrap items-center gap-2">
-            {(
-              [
-                {
-                  key: "ALL",
-                  label: "All Unassigned",
-                  count: unassignedBreakdown.total,
-                },
-                {
-                  key: "META",
-                  label: "Meta Leads",
-                  count: unassignedBreakdown.meta,
-                },
-                {
-                  key: "MANUAL_CSV",
-                  label: "Manual CSV",
-                  count: unassignedBreakdown.manualCsv,
-                },
-              ] as const
-            ).map((tab) => {
-              const active = unassignedTab === tab.key;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setUnassignedTab(tab.key)}
-                  className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-[13px] font-medium transition-colors ${
-                    active
-                      ? "border-[var(--bg-obsidian)] bg-[var(--bg-obsidian)] text-white"
-                      : "border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  <span>{tab.label}</span>
-                  <span
-                    className={`tabular-nums rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${
-                      active
-                        ? "bg-white/20 text-white"
-                        : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
 
         {/* Filter & Bulk Action Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-band)] p-4">

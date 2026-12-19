@@ -3,7 +3,7 @@ import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
 import { db } from "@/db";
 import { activities, advisors, leads } from "@/db/schema";
 import { getAwayAdvisorIds } from "@/lib/advisor-availability";
-import { requireAdmin } from "@/lib/auth";
+import { requireAuth } from "@/lib/auth";
 import {
   isClosedStage,
   isRetainerOrLater,
@@ -50,13 +50,15 @@ function isHumanRemarkActivity(act: {
 }
 
 export async function GET(req: NextRequest) {
-  const auth = await requireAdmin();
+  const auth = await requireAuth();
   if (auth.error) return auth.error;
 
+  const isAdmin = auth.advisor.role === "admin";
   const sp = req.nextUrl.searchParams;
   const fromParam = (sp.get("from") || "").trim();
   const toParam = (sp.get("to") || "").trim();
-  const advisorParam = (sp.get("advisorId") || "ALL").trim();
+  const requestedAdvisor = (sp.get("advisorId") || "ALL").trim();
+  const advisorParam = isAdmin ? requestedAdvisor : String(auth.advisor.id);
   const serviceParam = (sp.get("service") || "ALL").trim() as ServiceKey | "ALL";
 
   const fromBounds = fromParam ? dubaiDayBounds(fromParam) : null;
@@ -76,6 +78,9 @@ export async function GET(req: NextRequest) {
   };
 
   const leadConditions = [eq(leads.approvalStatus, "APPROVED")];
+  if (!isAdmin) {
+    leadConditions.push(eq(leads.assignedAdvisorId, auth.advisor.id));
+  }
   if (serviceParam !== "ALL") {
     leadConditions.push(eq(leads.service, serviceParam));
   }
@@ -269,43 +274,45 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // Per-advisor 8-column breakdown (always computed across serviceAndDateLeads)
-  const advisorBreakdown = salesAdvisors.map((adv) => {
-    const advLeads = serviceAndDateLeads.filter(
-      (l) => l.assignedAdvisorId === adv.id
-    );
-    let advNew = 0;
-    let advContacted = 0;
-    let advQualifiedPlus = 0;
-    let advLost = 0;
-    let advRetainer = 0;
-    let advPending = 0;
+  // Per-advisor 8-column breakdown (admin-only)
+  const advisorBreakdown = isAdmin
+    ? salesAdvisors.map((adv) => {
+        const advLeads = serviceAndDateLeads.filter(
+          (l) => l.assignedAdvisorId === adv.id
+        );
+        let advNew = 0;
+        let advContacted = 0;
+        let advQualifiedPlus = 0;
+        let advLost = 0;
+        let advRetainer = 0;
+        let advPending = 0;
 
-    for (const l of advLeads) {
-      if (l.stage === "New Lead") advNew += 1;
-      else if (l.stage === "Contacted") advContacted += 1;
-      else if (l.stage === "Lost") advLost += 1;
-      else advQualifiedPlus += 1;
+        for (const l of advLeads) {
+          if (l.stage === "New Lead") advNew += 1;
+          else if (l.stage === "Contacted") advContacted += 1;
+          else if (l.stage === "Lost") advLost += 1;
+          else advQualifiedPlus += 1;
 
-      advRetainer += l.retainerPaidAed;
-      advPending += l.dealValueAed;
-    }
+          advRetainer += l.retainerPaidAed;
+          advPending += l.dealValueAed;
+        }
 
-    return {
-      id: adv.id,
-      name: adv.name,
-      avatarColor: adv.avatarColor,
-      onDuty: !awayIds.has(adv.id),
-      leads: advLeads.length,
-      untouched: advNew,
-      contacted: advContacted,
-      qualifiedPlus: advQualifiedPlus,
-      lost: advLost,
-      remarksLogged: remarkCountByAdvisor.get(adv.id) ?? 0,
-      retainerCollectedAed: advRetainer,
-      pendingBalanceAed: advPending,
-    };
-  });
+        return {
+          id: adv.id,
+          name: adv.name,
+          avatarColor: adv.avatarColor,
+          onDuty: !awayIds.has(adv.id),
+          leads: advLeads.length,
+          untouched: advNew,
+          contacted: advContacted,
+          qualifiedPlus: advQualifiedPlus,
+          lost: advLost,
+          remarksLogged: remarkCountByAdvisor.get(adv.id) ?? 0,
+          retainerCollectedAed: advRetainer,
+          pendingBalanceAed: advPending,
+        };
+      })
+    : [];
 
   // Sort advisors by leads desc, then remarks desc
   advisorBreakdown.sort(
