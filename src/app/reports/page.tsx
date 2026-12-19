@@ -841,7 +841,7 @@ export default function ReportsPage() {
                                 <span className="mt-0.5">
                                   <RemarkChannelIcon type={item.type} body={item.body} />
                                 </span>
-                                <p className="min-w-0 break-words">{item.body}</p>
+                                <p className="min-w-0 whitespace-pre-wrap break-words">{item.body}</p>
                               </div>
                             </div>
 

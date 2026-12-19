@@ -13,6 +13,7 @@ import type {
   ActivityType,
   DocumentStatus,
   LeadSource,
+  PaymentInstallmentStatus,
   ServiceKey,
 } from "@/lib/domain";
 
@@ -138,5 +139,28 @@ export const sessions = pgTable("sessions", {
 export const crmSettings = pgTable("crm_settings", {
   key: text("key").primaryKey(),
   value: jsonb("value").$type<Record<string, unknown>>().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const leadPaymentInstallments = pgTable("lead_payment_installments", {
+  id: serial("id").primaryKey(),
+  leadId: integer("lead_id")
+    .notNull()
+    .references(() => leads.id, { onDelete: "cascade" }),
+  installmentNumber: integer("installment_number").notNull(),
+  label: text("label").notNull(),
+  amountAed: integer("amount_aed").notNull().default(0),
+  dueDate: text("due_date"),
+  status: text("status")
+    .$type<PaymentInstallmentStatus>()
+    .notNull()
+    .default("PENDING"),
+  paidAt: timestamp("paid_at", { withTimezone: true }),
+  paymentMode: text("payment_mode").notNull().default(""),
+  reference: text("reference").notNull().default(""),
+  markedByAdvisorId: integer("marked_by_advisor_id").references(() => advisors.id, {
+    onDelete: "set null",
+  }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });

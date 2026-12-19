@@ -401,7 +401,14 @@ export async function GET(req: NextRequest) {
     };
     cur.total += 1;
     if (doc.status === "VERIFIED") cur.verified += 1;
-    if (doc.status === "MISSING") cur.missing += 1;
+    if (
+      doc.status === "MISSING" ||
+      doc.status === "PENDING" ||
+      doc.status === "REQUESTED" ||
+      doc.status === "REJECTED"
+    ) {
+      cur.missing += 1;
+    }
     if (doc.expiryDate) {
       const exp = new Date(doc.expiryDate).getTime();
       if (!Number.isNaN(exp) && exp - nowMs <= ninetyDaysMs) {

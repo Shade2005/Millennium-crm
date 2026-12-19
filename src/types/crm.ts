@@ -3,6 +3,7 @@ import type {
   ActivityType,
   DocumentStatus,
   LeadSource,
+  PaymentInstallmentStatus,
   ServiceKey,
 } from "@/lib/domain";
 
@@ -73,6 +74,23 @@ export interface LeadDocumentDTO {
   status: DocumentStatus;
   expiryDate: string | null;
   notes: string;
+  updatedAt: string;
+}
+
+export interface PaymentInstallmentDTO {
+  id: number;
+  leadId: number;
+  installmentNumber: number;
+  label: string;
+  amountAed: number;
+  dueDate: string | null;
+  status: PaymentInstallmentStatus;
+  paidAt: string | null;
+  paymentMode: string;
+  reference: string;
+  markedByAdvisorId: number | null;
+  markedByName?: string | null;
+  createdAt: string;
   updatedAt: string;
 }
 

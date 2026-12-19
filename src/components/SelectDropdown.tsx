@@ -19,7 +19,7 @@ interface SelectDropdownProps {
   ariaLabel?: string;
   placeholder?: string;
   size?: "xs" | "sm" | "md" | "lg";
-  tone?: "default" | "subtle" | "ok" | "warn";
+  tone?: "default" | "subtle" | "ok" | "warn" | "danger";
   align?: "left" | "right";
   fullWidth?: boolean;
   className?: string;
@@ -40,6 +40,7 @@ const TONE_CLASSES: Record<NonNullable<SelectDropdownProps["tone"]>, string> = {
     "border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]",
   ok: "border-transparent bg-[var(--status-ok-bg)] text-[var(--status-ok)] hover:brightness-95",
   warn: "border-transparent bg-[var(--status-warn-bg)] text-[var(--status-warn)] hover:brightness-95",
+  danger: "border-transparent bg-[var(--status-danger-bg)] text-[var(--status-danger)] hover:brightness-95",
 };
 
 export function SelectDropdown({

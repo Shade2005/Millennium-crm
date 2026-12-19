@@ -4,12 +4,13 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Plus, Clock, AlertCircle, Calendar } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { RevenueSpendChart } from "@/components/TelemetryCharts";
+import { PipelineTelemetryCards, RevenueSpendChart } from "@/components/TelemetryCharts";
 import { AddLeadModal } from "@/components/AddLeadModal";
 import { LeadDetailDrawer } from "@/components/LeadDetailDrawer";
 import {
   KpiStripSkeleton,
   LeaderboardSkeleton,
+  PipelineTelemetrySkeleton,
   PriorityQueueSkeleton,
   RevenueChartSkeleton,
   TableRowsSkeleton,
@@ -27,14 +28,20 @@ import type { AdvisorDTO, LeadSummaryDTO } from "@/types/crm";
 interface DashboardData {
   kpis: {
     activeLeadsCount: number;
+    intakeCount?: number;
+    reviewCount?: number;
+    activeWorkCount?: number;
     totalLeadsCount: number;
     retainersCollectedAed: number;
     totalPipelineValueAed: number;
     paidLeadsCount: number;
     slaCompliancePct: number;
+    slaMetCount?: number;
+    slaEligibleCount?: number;
     conversionPct: number;
     untouchedBreached: number;
   };
+  weeklyLeads?: { day: string; prior: number; current: number }[];
   serviceBreakdown: {
     key: ServiceKey;
     label: string;
@@ -197,44 +204,35 @@ export default function OverviewPage() {
           </button>
         </div>
 
-        {/* 3 Clean KPI Blocks or Skeleton */}
+        {/* 4 Telemetry Cards or Skeleton */}
         {loading ? (
-          <KpiStripSkeleton count={3} />
+          <div className="mb-6">
+            <PipelineTelemetrySkeleton />
+          </div>
         ) : (
-          <div className="animate-fade-in mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-band)] p-5">
-              <div className="text-[13px] text-[var(--text-secondary)]">Active leads</div>
-              <div className="tabular-nums mt-1 text-[30px] font-semibold tracking-[-0.02em]">
-                {dashboard?.kpis.activeLeadsCount ?? 0}
-              </div>
-              <div className="mt-1 text-[13px] text-[var(--text-muted)] tabular-nums">
-                {dashboard?.kpis.paidLeadsCount ?? 0} retainers settled across 4 services
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-band)] p-5">
-              <div className="text-[13px] text-[var(--text-secondary)]">
-                Retainers collected
-              </div>
-              <div className="tabular-nums mt-1 text-[30px] font-semibold tracking-[-0.02em]">
-                {formatAed(dashboard?.kpis.retainersCollectedAed ?? 0)}
-              </div>
-              <div className="mt-1 text-[13px] text-[var(--text-muted)] tabular-nums">
-                {formatAed(dashboard?.kpis.totalPipelineValueAed ?? 0)} pending / to be paid later
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-band)] p-5">
-              <div className="text-[13px] text-[var(--text-secondary)]">
-                15-minute SLA met
-              </div>
-              <div className="tabular-nums mt-1 text-[30px] font-semibold tracking-[-0.02em]">
-                {dashboard?.kpis.slaCompliancePct ?? 100}%
-              </div>
-              <div className="mt-1 text-[13px] text-[var(--text-muted)] tabular-nums">
-                {dashboard?.kpis.untouchedBreached ?? 0} untouched leads over 15m
-              </div>
-            </div>
+          <div className="mb-6">
+            <PipelineTelemetryCards
+              weeklyLeads={
+                dashboard?.weeklyLeads ?? [
+                  { day: "Mon", prior: 0, current: 0 },
+                  { day: "Tue", prior: 0, current: 0 },
+                  { day: "Wed", prior: 0, current: 0 },
+                  { day: "Thu", prior: 0, current: 0 },
+                  { day: "Fri", prior: 0, current: 0 },
+                ]
+              }
+              slaCompliancePct={dashboard?.kpis.slaCompliancePct ?? 100}
+              slaOnTimeCount={dashboard?.kpis.slaMetCount}
+              slaTotalCount={dashboard?.kpis.slaEligibleCount}
+              activeCasesCount={dashboard?.kpis.activeLeadsCount ?? 0}
+              activeWorkCount={dashboard?.kpis.activeWorkCount ?? 0}
+              intakeCount={dashboard?.kpis.intakeCount ?? 0}
+              reviewCount={dashboard?.kpis.reviewCount ?? 0}
+              retainersCollectedAed={dashboard?.kpis.retainersCollectedAed ?? 0}
+              pendingAed={dashboard?.kpis.totalPipelineValueAed ?? 0}
+              activeCasesHref="/pipeline"
+              retainersHref="/reports"
+            />
           </div>
         )}
 

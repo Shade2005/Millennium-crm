@@ -5,11 +5,21 @@ import { db } from "@/db";
 import { activities, leadDocuments, leads } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
 
+const DOCUMENT_STATUS_ENUM = z.enum([
+  "PENDING",
+  "REQUESTED",
+  "RECEIVED",
+  "VERIFIED",
+  "REJECTED",
+  "MISSING",
+  "SUBMITTED",
+]);
+
 const patchDocSchema = z.object({
   documentId: z.number().int().positive(),
   label: z.string().trim().min(1).max(160).optional(),
   required: z.boolean().optional(),
-  status: z.enum(["MISSING", "SUBMITTED", "VERIFIED"]).optional(),
+  status: DOCUMENT_STATUS_ENUM.optional(),
   expiryDate: z.string().nullable().optional(),
   notes: z.string().optional(),
 });
@@ -17,7 +27,7 @@ const patchDocSchema = z.object({
 const addDocSchema = z.object({
   label: z.string().trim().min(1).max(160),
   required: z.boolean().default(true),
-  status: z.enum(["MISSING", "SUBMITTED", "VERIFIED"]).default("MISSING"),
+  status: DOCUMENT_STATUS_ENUM.default("PENDING"),
   expiryDate: z.string().nullable().optional(),
 });
 
@@ -83,12 +93,16 @@ export async function PATCH(
   }
 
   if (parsed.data.status) {
+    const statusLabel =
+      parsed.data.status === "REJECTED"
+        ? "re-upload needed"
+        : parsed.data.status.toLowerCase();
     await db.insert(activities).values({
       leadId,
       advisorId: auth.advisor.id,
       type: "DOCUMENT",
       direction: "INTERNAL",
-      body: `${updated.label} marked as ${parsed.data.status.toLowerCase()}.`,
+      body: `${updated.label} marked as ${statusLabel}.`,
     });
   }
 

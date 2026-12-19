@@ -21,6 +21,7 @@ import {
   ArrowLeftRight,
   Clock,
   FileBarChart2,
+  CalendarClock,
 } from "lucide-react";
 import { CommandPalette } from "@/components/CommandPalette";
 import { AppShellSkeleton } from "@/components/Skeletons";
@@ -41,8 +42,9 @@ interface AppShellProps {
 }
 
 const WORKSPACE_NAV = [
-  { href: "/", label: "Overview", icon: LayoutDashboard, badgeKey: null as null | "handover" | "untouched" },
-  { href: "/pipeline", label: "Pipeline", icon: KanbanSquare, badgeKey: null as null | "handover" | "untouched" },
+  { href: "/", label: "Overview", icon: LayoutDashboard, badgeKey: null as null | "handover" | "untouched" | "followups" },
+  { href: "/pipeline", label: "Pipeline", icon: KanbanSquare, badgeKey: null as null | "handover" | "untouched" | "followups" },
+  { href: "/tasks", label: "Follow-ups", icon: CalendarClock, badgeKey: "followups" as const },
   { href: "/pipeline?quick=HANDOVER", label: "Handovers", icon: ArrowLeftRight, badgeKey: "handover" as const },
   { href: "/pipeline?quick=UNTOUCHED", label: "Untouched", icon: Clock, badgeKey: "untouched" as const },
 ];
@@ -91,6 +93,13 @@ export function AppShell({
   const { toast } = useToast();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [liveFollowupsCount, setLiveFollowupsCount] = useState<number>(overdueCount ?? 0);
+
+  useEffect(() => {
+    if (typeof overdueCount === "number") {
+      setLiveFollowupsCount(overdueCount);
+    }
+  }, [overdueCount]);
   const [pendingHref, setPendingHref] = useState<string | null>(null);
   const [teamCollapsed, setTeamCollapsed] = useState(cachedTeamCollapsed);
   const [servicesCollapsed, setServicesCollapsed] = useState(true);
@@ -215,7 +224,12 @@ export function AppShell({
         const data: {
           approvedLeads?: { id: number; fullName: string }[];
           pendingLeads?: { id: number; fullName: string }[];
+          dueFollowupsCount?: number;
         } = await res.json();
+
+        if (typeof data.dueFollowupsCount === "number") {
+          setLiveFollowupsCount(data.dueFollowupsCount);
+        }
 
         const approvedList = data.approvedLeads ?? [];
         const pendingList = data.pendingLeads ?? [];
@@ -300,7 +314,7 @@ export function AppShell({
     href: string;
     label: string;
     icon: React.ElementType;
-    badgeKey?: "handover" | "untouched" | null;
+    badgeKey?: "handover" | "untouched" | "followups" | null;
   }) => {
     const Icon = item.icon;
     const isPipelineQuick = item.href.startsWith("/pipeline?quick=");
@@ -320,6 +334,8 @@ export function AppShell({
         ? handoverCount ?? 0
         : item.badgeKey === "untouched"
         ? untouchedCount ?? 0
+        : item.badgeKey === "followups"
+        ? liveFollowupsCount
         : 0;
 
     return (

@@ -26,16 +26,19 @@ import {
 } from "lucide-react";
 import {
   buildWhatsAppUrl,
+  DOCUMENT_STATUS_OPTIONS,
   fillTemplate,
   formatAed,
   isClosedStage,
   isRetainerOrLater,
   LANGUAGES,
+  normalizeDocumentStatus,
   QUICK_REPLY_TEMPLATES,
   sanitizeNotesForAdvisor,
   SERVICES,
   SOURCE_LABELS,
   type ActivityType,
+  type CanonicalDocumentStatus,
   type DocumentStatus,
 } from "@/lib/domain";
 import { useDialogLightDismiss } from "@/lib/validation";
@@ -43,12 +46,14 @@ import { useToast } from "@/components/ToastProvider";
 import { DrawerSkeleton } from "@/components/Skeletons";
 import { SelectDropdown } from "@/components/SelectDropdown";
 import { DateTimePicker } from "@/components/DateTimePicker";
+import { PaymentPlanPanel } from "@/components/PaymentPlanPanel";
 import { getLiveSlaState, useLiveClock } from "@/lib/useLiveSla";
 import type {
   ActivityDTO,
   AdvisorDTO,
   LeadDocumentDTO,
   LeadSummaryDTO,
+  PaymentInstallmentDTO,
 } from "@/types/crm";
 
 type TimelineFilter =
@@ -152,16 +157,19 @@ export function LeadDetailDrawer({
   const [lead, setLead] = useState<LeadSummaryDTO | null>(null);
   const [documents, setDocuments] = useState<LeadDocumentDTO[]>([]);
   const [activities, setActivities] = useState<ActivityDTO[]>([]);
-  const [tab, setTab] = useState<"overview" | "documents" | "whatsapp">("overview");
+  const [paymentInstallments, setPaymentInstallments] = useState<PaymentInstallmentDTO[]>([]);
+  const [tab, setTab] = useState<"overview" | "payments" | "documents" | "whatsapp">("overview");
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>("ALL");
   const [loading, setLoading] = useState(false);
 
   const [noteBody, setNoteBody] = useState("");
+  const noteTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [logType, setLogType] = useState<LoggableActivityType>("NOTE");
+  const [followupDraftIso, setFollowupDraftIso] = useState<string | null>(null);
   const [whatsappDraft, setWhatsappDraft] = useState("");
   const [showAddDocForm, setShowAddDocForm] = useState(false);
   const [newDocLabel, setNewDocLabel] = useState("");
-  const [newDocRequired, setNewDocRequired] = useState(true);
+  const [newDocStatus, setNewDocStatus] = useState<CanonicalDocumentStatus>("PENDING");
   const [newDocExpiry, setNewDocExpiry] = useState("");
   const [addingDoc, setAddingDoc] = useState(false);
   const [editingDocId, setEditingDocId] = useState<number | null>(null);
@@ -192,8 +200,10 @@ export function LeadDetailDrawer({
       if (!res.ok) return;
       const data = await res.json();
       setLead(data.lead);
+      setFollowupDraftIso(data.lead?.nextFollowupAt ?? null);
       setDocuments(data.documents || []);
       setActivities(data.activities || []);
+      setPaymentInstallments(data.paymentInstallments || []);
       if (
         data.lead &&
         (data.lead.retainerPaidAed > 0 ||
@@ -215,7 +225,9 @@ export function LeadDetailDrawer({
       setShowPaymentFields(false);
       setStageGate(null);
       setNewDocLabel("");
+      setNewDocStatus("PENDING");
       setNewDocExpiry("");
+      setFollowupDraftIso(null);
       setTimelineFilter("ALL");
       setTab("overview");
       loadDetail(leadId);
@@ -386,6 +398,9 @@ export function LeadDetailDrawer({
     const prevActs = activities;
     setActivities((cur) => [optimisticAct, ...cur]);
     setNoteBody("");
+    if (noteTextareaRef.current) {
+      noteTextareaRef.current.style.height = "auto";
+    }
     setWhatsappDraft("");
     setSaving(true);
 
@@ -478,14 +493,14 @@ export function LeadDetailDrawer({
     e.preventDefault();
     if (!lead || !newDocLabel.trim() || addingDoc) return;
     const label = newDocLabel.trim();
-    const required = newDocRequired;
+    const status = newDocStatus;
     const expiryDate = newDocExpiry || null;
     setAddingDoc(true);
     try {
       const res = await fetch(`/api/leads/${lead.id}/documents`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ label, required, expiryDate }),
+        body: JSON.stringify({ label, status, expiryDate }),
       });
       if (!res.ok) {
         toast({ message: "Could not add document", tone: "danger" });
@@ -493,7 +508,7 @@ export function LeadDetailDrawer({
       }
       setNewDocLabel("");
       setNewDocExpiry("");
-      setNewDocRequired(true);
+      setNewDocStatus("PENDING");
       setShowAddDocForm(false);
       toast({ message: `Added "${label}"`, tone: "success" });
       await loadDetail(lead.id, true);
@@ -912,22 +927,29 @@ export function LeadDetailDrawer({
             <div className="mt-4 flex gap-1 rounded-lg bg-[var(--bg-subtle)] p-1">
               {(
                 [
-                  { id: "overview", label: "Overview & activity" },
+                  { id: "overview", label: "Overview" },
+                  {
+                    id: "payments",
+                    label:
+                      paymentInstallments.length > 0
+                        ? `Payments (${paymentInstallments.filter((p) => p.status === "PAID").length}/${paymentInstallments.length})`
+                        : "Payments",
+                  },
                   {
                     id: "documents",
                     label:
                       documents.length > 0
-                        ? `Documents (${verifiedCount}/${documents.length})`
+                        ? `Docs (${verifiedCount}/${documents.length})`
                         : "Documents",
                   },
-                  { id: "whatsapp", label: "WhatsApp templates" },
+                  { id: "whatsapp", label: "WhatsApp" },
                 ] as const
               ).map((t) => (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => setTab(t.id)}
-                  className={`flex-1 rounded-md px-3 py-1.5 text-[13px] font-medium transition-[background-color,color] duration-150 ${
+                  className={`flex-1 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[12.5px] font-medium transition-[background-color,color] duration-150 ${
                     tab === t.id
                       ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs"
                       : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -1022,7 +1044,26 @@ export function LeadDetailDrawer({
                     )}
                   </div>
 
-                  {showPaymentFields ? (
+                  {paymentInstallments.length > 0 ? (
+                    <div className="sm:col-span-2 flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-2.5 text-[12.5px]">
+                      <div className="tabular-nums text-[var(--text-secondary)]">
+                        Payment plan:{" "}
+                        <strong className="font-semibold text-emerald-700">
+                          {formatAed(lead.retainerPaidAed)}
+                        </strong>{" "}
+                        collected · {formatAed(lead.dealValueAed)} pending (
+                        {paymentInstallments.filter((p) => p.status === "PAID").length}/
+                        {paymentInstallments.length} paid)
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setTab("payments")}
+                        className="shrink-0 font-medium text-[var(--brand-blue)] hover:underline"
+                      >
+                        Manage plan →
+                      </button>
+                    </div>
+                  ) : showPaymentFields ? (
                     <>
                       <div>
                         <label className="mb-1 block text-[12px] text-[var(--text-muted)]">
@@ -1073,21 +1114,17 @@ export function LeadDetailDrawer({
                           className="tabular-nums w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[13px]"
                         />
                       </div>
+                      <div className="sm:col-span-2 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => setTab("payments")}
+                          className="text-[12px] font-medium text-[var(--brand-blue)] hover:underline"
+                        >
+                          Switch to installment payment plan →
+                        </button>
+                      </div>
                     </>
-                  ) : (
-                    <div className="sm:col-span-2 flex items-center justify-between border-t border-[var(--border-hairline)] pt-2 text-[12px]">
-                      <span className="text-[var(--text-muted)]">
-                        Retainer / Payment: AED 0
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setShowPaymentFields(true)}
-                        className="font-medium text-[var(--brand-blue)] hover:underline"
-                      >
-                        + Add payment
-                      </button>
-                    </div>
-                  )}
+                  ) : null}
                 </div>
 
                 {/* Attribution & Dates metadata */}
@@ -1167,20 +1204,42 @@ export function LeadDetailDrawer({
                   </div>
                 )}
 
-                {/* Log activity */}
-                <div className="space-y-2 border-t border-[var(--border-hairline)] pt-4">
-                  <label htmlFor="case-note-input" className="block text-[13px] font-medium">
-                    Log activity
-                  </label>
+                {/* Log activity (unlimited multi-line note) */}
+                <div className="space-y-2.5 border-t border-[var(--border-hairline)] pt-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="case-note-input" className="block text-[13px] font-medium">
+                      Log activity / remark
+                    </label>
+                    <span className="text-[11px] text-[var(--text-muted)]">
+                      No word limit · Ctrl+Enter to save
+                    </span>
+                  </div>
                   <textarea
+                    ref={noteTextareaRef}
                     id="case-note-input"
-                    rows={2}
+                    rows={3}
                     value={noteBody}
-                    onChange={(e) => setNoteBody(e.target.value)}
-                    placeholder="Summarize call, WhatsApp chat, meeting, email, or internal note"
-                    className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-[14px] outline-none focus:border-[var(--bg-obsidian)]"
+                    onChange={(e) => {
+                      setNoteBody(e.target.value);
+                      const el = e.currentTarget;
+                      el.style.height = "auto";
+                      el.style.height = `${Math.min(320, Math.max(84, el.scrollHeight))}px`;
+                    }}
+                    onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && noteBody.trim() && !saving) {
+                        e.preventDefault();
+                        const unsavedFollowup =
+                          followupDraftIso && followupDraftIso !== lead.nextFollowupAt
+                            ? followupDraftIso
+                            : undefined;
+                        logActivity(logType, noteBody, unsavedFollowup);
+                      }
+                    }}
+                    placeholder="Write detailed call summary, WhatsApp notes, eligibility details, or follow-up plan..."
+                    className="min-h-[84px] max-h-[320px] w-full resize-y rounded-lg border border-[var(--border-strong)] px-3 py-2 text-[14px] leading-relaxed outline-none focus:border-[var(--bg-obsidian)]"
                   />
-                  <div className="flex flex-wrap items-center gap-2">
+
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
                     <label
                       htmlFor="log-activity-type"
                       className="text-[12px] text-[var(--text-muted)]"
@@ -1201,11 +1260,113 @@ export function LeadDetailDrawer({
                     <button
                       type="button"
                       disabled={saving || !noteBody.trim()}
-                      onClick={() => logActivity(logType, noteBody)}
+                      onClick={() => {
+                        const unsavedFollowup =
+                          followupDraftIso && followupDraftIso !== lead.nextFollowupAt
+                            ? followupDraftIso
+                            : undefined;
+                        logActivity(logType, noteBody, unsavedFollowup);
+                      }}
                       className="rounded-lg bg-[var(--bg-obsidian)] px-3.5 py-1.5 text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-40"
                     >
                       Save entry
                     </button>
+                  </div>
+                </div>
+
+                {/* Schedule Follow-up (standalone custom date & time + quick presets + Log follow-up button) */}
+                <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-band)] p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--text-primary)]">
+                      <CalendarClock className="h-4 w-4 text-[var(--brand-blue)]" strokeWidth={1.7} />
+                      <span>Schedule follow-up</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {(
+                        [
+                          { days: 1, label: "Tomorrow" },
+                          { days: 2, label: "In 2 days" },
+                          { days: 7, label: "Next week" },
+                        ] as const
+                      ).map((preset) => (
+                        <button
+                          key={preset.days}
+                          type="button"
+                          onClick={() => {
+                            const d = new Date(Date.now() + preset.days * 86_400_000);
+                            const fmt = new Intl.DateTimeFormat("en-CA", {
+                              timeZone: "Asia/Dubai",
+                              year: "numeric",
+                              month: "2-digit",
+                              day: "2-digit",
+                            });
+                            const [y, m, day] = fmt.format(d).split("-").map(Number);
+                            setFollowupDraftIso(
+                              new Date(Date.UTC(y, m - 1, day, 7, 0, 0, 0)).toISOString()
+                            );
+                          }}
+                          className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="min-w-[210px] flex-1">
+                      <DateTimePicker
+                        mode="datetime"
+                        size="sm"
+                        value={followupDraftIso}
+                        ariaLabel="Follow-up date and time"
+                        placeholder="Pick date & time..."
+                        onChange={(val) => setFollowupDraftIso(val)}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={saving || !followupDraftIso}
+                      onClick={() => {
+                        if (!followupDraftIso) return;
+                        const label = new Date(followupDraftIso).toLocaleString([], {
+                          day: "2-digit",
+                          month: "short",
+                          hour: "numeric",
+                          minute: "2-digit",
+                        });
+                        patchLead(
+                          { nextFollowupAt: followupDraftIso },
+                          {
+                            toastMessage: `Follow-up logged for ${label}`,
+                            undoPayload: { nextFollowupAt: lead.nextFollowupAt },
+                          }
+                        );
+                      }}
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--brand-blue)] px-3 text-[12.5px] font-medium text-white hover:bg-[var(--brand-blue-hover)] disabled:opacity-40"
+                    >
+                      <Check className="h-3.5 w-3.5" strokeWidth={2} />
+                      Log follow-up
+                    </button>
+                    {lead.nextFollowupAt && (
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => {
+                          setFollowupDraftIso(null);
+                          patchLead(
+                            { nextFollowupAt: null },
+                            {
+                              toastMessage: "Follow-up cleared",
+                              undoPayload: { nextFollowupAt: lead.nextFollowupAt },
+                            }
+                          );
+                        }}
+                        className="h-8 shrink-0 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                      >
+                        Clear
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1283,11 +1444,11 @@ export function LeadDetailDrawer({
                                     </span>
                                   </div>
                                   <p
-                                    className={
+                                    className={`whitespace-pre-wrap break-words leading-relaxed ${
                                       meta.isSystem
                                         ? "text-[var(--text-secondary)]"
                                         : "text-[var(--text-primary)]"
-                                    }
+                                    }`}
                                   >
                                     {act.body}
                                   </p>
@@ -1300,6 +1461,32 @@ export function LeadDetailDrawer({
                     </div>
                   )}
                 </div>
+              </div>
+            )}
+
+            {tab === "payments" && (
+              <div key="tab-payments">
+                <PaymentPlanPanel
+                  leadId={lead.id}
+                  installments={paymentInstallments}
+                  fallbackTotalAed={lead.retainerPaidAed + lead.dealValueAed}
+                  onChanged={(nextInsts, totals) => {
+                    setPaymentInstallments(nextInsts);
+                    if (totals) {
+                      setLead((cur) =>
+                        cur
+                          ? {
+                              ...cur,
+                              retainerPaidAed: totals.retainerPaidAed,
+                              dealValueAed: totals.dealValueAed,
+                            }
+                          : cur
+                      );
+                    }
+                    loadDetail(lead.id, true);
+                    onUpdated();
+                  }}
+                />
               </div>
             )}
 
@@ -1377,22 +1564,21 @@ export function LeadDetailDrawer({
                         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                           <div>
                             <label
-                              htmlFor="new-doc-req"
+                              htmlFor="new-doc-status"
                               className="mb-1 block text-[12px] text-[var(--text-muted)]"
                             >
-                              Requirement
+                              Status
                             </label>
                             <SelectDropdown
-                              id="new-doc-req"
-                              value={newDocRequired ? "required" : "optional"}
-                              onChange={(val) => setNewDocRequired(val === "required")}
-                              ariaLabel="Document requirement"
+                              id="new-doc-status"
+                              value={newDocStatus}
+                              onChange={(val) =>
+                                setNewDocStatus(val as CanonicalDocumentStatus)
+                              }
+                              ariaLabel="Document status"
                               size="md"
                               fullWidth
-                              options={[
-                                { value: "required", label: "Required" },
-                                { value: "optional", label: "Optional" },
-                              ]}
+                              options={DOCUMENT_STATUS_OPTIONS}
                             />
                           </div>
 
@@ -1497,8 +1683,6 @@ export function LeadDetailDrawer({
                                     </div>
                                   )}
                                   <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-muted)]">
-                                    <span>{doc.required ? "Required" : "Optional"}</span>
-                                    <span>·</span>
                                     <div className="inline-flex items-center gap-1.5">
                                       <span>Expiry</span>
                                       <DateTimePicker
@@ -1517,30 +1701,34 @@ export function LeadDetailDrawer({
                               </div>
 
                               <div className="flex shrink-0 items-center gap-1.5">
-                                <SelectDropdown
-                                  value={doc.status}
-                                  onChange={(val) =>
-                                    updateDocumentStatus(
-                                      doc.id,
-                                      val as DocumentStatus
-                                    )
-                                  }
-                                  ariaLabel={`Status for ${doc.label}`}
-                                  size="xs"
-                                  align="right"
-                                  tone={
-                                    doc.status === "VERIFIED"
-                                      ? "ok"
-                                      : doc.status === "SUBMITTED"
-                                      ? "warn"
-                                      : "default"
-                                  }
-                                  options={[
-                                    { value: "MISSING", label: "Missing", dotColor: "#7c7970" },
-                                    { value: "SUBMITTED", label: "Submitted", dotColor: "#9a3412" },
-                                    { value: "VERIFIED", label: "Verified", dotColor: "#166534" },
-                                  ]}
-                                />
+                                {(() => {
+                                  const canonicalStatus = normalizeDocumentStatus(doc.status);
+                                  return (
+                                    <SelectDropdown
+                                      value={canonicalStatus}
+                                      onChange={(val) =>
+                                        updateDocumentStatus(
+                                          doc.id,
+                                          val as DocumentStatus
+                                        )
+                                      }
+                                      ariaLabel={`Status for ${doc.label}`}
+                                      size="xs"
+                                      align="right"
+                                      tone={
+                                        canonicalStatus === "VERIFIED"
+                                          ? "ok"
+                                          : canonicalStatus === "RECEIVED" ||
+                                            canonicalStatus === "REQUESTED"
+                                          ? "warn"
+                                          : canonicalStatus === "REJECTED"
+                                          ? "danger"
+                                          : "default"
+                                      }
+                                      options={DOCUMENT_STATUS_OPTIONS}
+                                    />
+                                  );
+                                })()}
                                 <button
                                   type="button"
                                   onClick={() => deleteDocument(doc.id)}

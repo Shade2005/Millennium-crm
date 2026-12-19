@@ -72,6 +72,14 @@ export async function GET() {
   const ninetyDaysMs = 90 * 24 * 3600 * 1000;
 
   const activeLeads = allLeads.filter((l) => l.stage !== "Lost");
+  const intakeCount = activeLeads.filter((l) => l.stage === "New Lead").length;
+  const reviewCount = activeLeads.filter(
+    (l) =>
+      l.stage === "Qualified / Assessment" ||
+      l.stage === "Docs & Application" ||
+      l.stage === "Processing / Filed"
+  ).length;
+  const activeWorkCount = Math.max(0, activeLeads.length - intakeCount - reviewCount);
   const retainersCollectedAed = allLeads.reduce(
     (sum, l) => sum + (l.retainerPaidAed || 0),
     0
@@ -226,11 +234,16 @@ export async function GET() {
     role: auth.advisor.role,
     kpis: {
       activeLeadsCount: activeLeads.length,
+      intakeCount,
+      reviewCount,
+      activeWorkCount,
       totalLeadsCount: allLeads.length,
       retainersCollectedAed,
       totalPipelineValueAed,
       paidLeadsCount,
       slaCompliancePct,
+      slaMetCount,
+      slaEligibleCount,
       conversionPct,
       untouchedBreached,
     },

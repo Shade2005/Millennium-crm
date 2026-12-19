@@ -23,7 +23,7 @@ import {
   Languages,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { RadialTickGauge, WeeklyLeadsChart } from "@/components/TelemetryCharts";
+import { PipelineTelemetryCards } from "@/components/TelemetryCharts";
 import { AddLeadModal } from "@/components/AddLeadModal";
 import { LeadDetailDrawer } from "@/components/LeadDetailDrawer";
 import {
@@ -897,55 +897,53 @@ function PipelineContent() {
           )}
         </div>
 
-        {/* Warm-Alabaster Telemetry Band */}
+        {/* Telemetry Cards Strip */}
         <section
           aria-label="Pipeline telemetry"
-          className="border-b border-[var(--border-hairline)] bg-[var(--bg-band)] px-6 py-5"
+          className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 px-6 py-4"
         >
           {loading ? (
             <PipelineTelemetrySkeleton />
-          ) : (
-          <div className="animate-fade-only grid grid-cols-1 items-center gap-6 md:grid-cols-12">
-            <div className="md:col-span-4">
-              <WeeklyLeadsChart data={weeklyLeads} />
-            </div>
-
-            <div className="flex justify-center md:col-span-4">
-              <RadialTickGauge
-                percentage={slaCompliancePct}
-                label="15-min SLA compliance"
+          ) : (() => {
+            const activeInView = filteredLeads.filter((l) => l.stage !== "Lost");
+            const intakeInView = activeInView.filter((l) => l.stage === "New Lead").length;
+            const reviewInView = activeInView.filter(
+              (l) =>
+                l.stage === "Qualified / Assessment" ||
+                l.stage === "Docs & Application" ||
+                l.stage === "Processing / Filed"
+            ).length;
+            const activeWorkInView = Math.max(
+              0,
+              activeInView.length - intakeInView - reviewInView
+            );
+            const pendingInView = activeInView.reduce(
+              (sum, l) => sum + (l.dealValueAed || 0),
+              0
+            );
+            const slaMeasured = filteredLeads.filter(
+              (l) => l.firstContactedAt || l.slaBreached
+            ).length;
+            const slaOnTime = filteredLeads.filter(
+              (l) => l.firstContactedAt && !l.slaBreached
+            ).length;
+            return (
+              <PipelineTelemetryCards
+                weeklyLeads={weeklyLeads}
+                slaCompliancePct={slaCompliancePct}
+                slaOnTimeCount={slaOnTime}
+                slaTotalCount={slaMeasured}
+                activeCasesCount={filteredLeads.length}
+                activeWorkCount={activeWorkInView}
+                intakeCount={intakeInView}
+                reviewCount={reviewInView}
+                retainersCollectedAed={retainersCollectedAed}
+                pendingAed={pendingInView}
+                activeCasesHref="/tasks"
+                retainersHref="/reports"
               />
-            </div>
-
-            <div className="grid grid-cols-2 gap-4 md:col-span-4">
-              <div>
-                <div className="tabular-nums whitespace-nowrap text-[26px] font-semibold tracking-[-0.02em]">
-                  {loading ? "—" : filteredLeads.length}
-                </div>
-                <Link
-                  href="/tasks"
-                  className="mt-1 inline-flex items-center gap-1.5 text-[13px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                >
-                  <span>Active cases in view</span>
-                  <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.5} />
-                </Link>
-              </div>
-
-              <div>
-                <div className="tabular-nums whitespace-nowrap text-[26px] font-semibold tracking-[-0.02em]">
-                  {loading ? "—" : formatAed(retainersCollectedAed)}
-                </div>
-                <Link
-                  href="/campaigns"
-                  className="mt-1 inline-flex items-center gap-1.5 text-[13px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                >
-                  <span>Retainers collected</span>
-                  <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.5} />
-                </Link>
-              </div>
-            </div>
-          </div>
-          )}
+            );
+          })()}
         </section>
 
         {/* Kanban Board or Table View */}

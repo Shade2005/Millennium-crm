@@ -1,8 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { activities, advisors, leadDocuments, leads } from "@/db/schema";
+import {
+  activities,
+  advisors,
+  leadDocuments,
+  leadPaymentInstallments,
+  leads,
+} from "@/db/schema";
 import { requireAdmin, requireAuth } from "@/lib/auth";
 import {
   isClosedStage,
@@ -50,7 +56,7 @@ export async function GET(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const [advisorRows, docs, timeline] = await Promise.all([
+  const [advisorRows, docs, timeline, paymentInstallments] = await Promise.all([
     lead.assignedAdvisorId
       ? db
           .select({
@@ -83,6 +89,30 @@ export async function GET(
       .leftJoin(advisors, eq(activities.advisorId, advisors.id))
       .where(eq(activities.leadId, leadId))
       .orderBy(desc(activities.createdAt)),
+    db
+      .select({
+        id: leadPaymentInstallments.id,
+        leadId: leadPaymentInstallments.leadId,
+        installmentNumber: leadPaymentInstallments.installmentNumber,
+        label: leadPaymentInstallments.label,
+        amountAed: leadPaymentInstallments.amountAed,
+        dueDate: leadPaymentInstallments.dueDate,
+        status: leadPaymentInstallments.status,
+        paidAt: leadPaymentInstallments.paidAt,
+        paymentMode: leadPaymentInstallments.paymentMode,
+        reference: leadPaymentInstallments.reference,
+        markedByAdvisorId: leadPaymentInstallments.markedByAdvisorId,
+        markedByName: advisors.name,
+        createdAt: leadPaymentInstallments.createdAt,
+        updatedAt: leadPaymentInstallments.updatedAt,
+      })
+      .from(leadPaymentInstallments)
+      .leftJoin(advisors, eq(leadPaymentInstallments.markedByAdvisorId, advisors.id))
+      .where(eq(leadPaymentInstallments.leadId, leadId))
+      .orderBy(
+        asc(leadPaymentInstallments.installmentNumber),
+        asc(leadPaymentInstallments.id)
+      ),
   ]);
 
   const advisor = advisorRows[0] ?? null;
@@ -98,6 +128,7 @@ export async function GET(
     lead: visibleLead,
     documents: docs,
     activities: visibleActivities,
+    paymentInstallments,
   });
 }
 

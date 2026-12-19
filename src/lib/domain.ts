@@ -7,7 +7,51 @@ export type LeadSource =
   | "WALK_IN"
   | "REFERRAL";
 
-export type DocumentStatus = "MISSING" | "SUBMITTED" | "VERIFIED";
+export type DocumentStatus =
+  | "PENDING"
+  | "REQUESTED"
+  | "RECEIVED"
+  | "VERIFIED"
+  | "REJECTED"
+  | "MISSING"
+  | "SUBMITTED";
+
+export type CanonicalDocumentStatus =
+  | "PENDING"
+  | "REQUESTED"
+  | "RECEIVED"
+  | "VERIFIED"
+  | "REJECTED";
+
+export function normalizeDocumentStatus(status: string): CanonicalDocumentStatus {
+  const s = (status || "").toUpperCase();
+  if (s === "REQUESTED") return "REQUESTED";
+  if (s === "RECEIVED" || s === "SUBMITTED") return "RECEIVED";
+  if (s === "VERIFIED") return "VERIFIED";
+  if (s === "REJECTED") return "REJECTED";
+  return "PENDING";
+}
+
+export const DOCUMENT_STATUS_OPTIONS: {
+  value: CanonicalDocumentStatus;
+  label: string;
+  dotColor: string;
+}[] = [
+  { value: "PENDING", label: "Pending", dotColor: "#7c7970" },
+  { value: "REQUESTED", label: "Requested", dotColor: "#2563eb" },
+  { value: "RECEIVED", label: "Received", dotColor: "#b45309" },
+  { value: "VERIFIED", label: "Verified", dotColor: "#15803d" },
+  { value: "REJECTED", label: "Re-upload needed", dotColor: "#dc2626" },
+];
+
+export type PaymentInstallmentStatus = "PENDING" | "PAID";
+
+export const PAYMENT_MODES = [
+  "Bank Transfer",
+  "Card",
+  "Cash",
+  "Payment Link",
+] as const;
 
 export type ActivityType =
   | "NOTE"
@@ -698,7 +742,7 @@ export function isHumanRemarkActivity(
   const b = (act.body || "").trim();
   if (!b) return false;
   if (
-    /^(Lead assigned to |Lead transferred from |Lead verified & approved by |Lead approved by |Lead submitted by |Lead created by |Lead reassigned |Lead captured|Auto-assigned |45s routing window|Meta Lead Form|Submitted Meta|Imported from |Moved stage from |Stage changed |Marked as contacted|Started tracking document |Removed tracked document |Renamed document |Updated document )/i.test(
+    /^(Lead assigned to |Lead transferred from |Lead verified & approved by |Lead approved by |Lead submitted by |Lead created by |Lead reassigned |Lead captured|Auto-assigned |45s routing window|Meta Lead Form|Submitted Meta|Imported from |Moved stage from |Stage changed |Marked as contacted|Started tracking document |Removed tracked document |Renamed document |Updated document |Created \d+-split payment plan|Payment reverted to Pending:)/i.test(
       b
     )
   ) {
