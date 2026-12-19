@@ -547,6 +547,36 @@ export function isSystemInternalActivity(act: {
 }
 
 /**
+ * Returns true ONLY for real human-written remarks/interactions (calls, WhatsApps,
+ * meetings, emails, notes), excluding all system/routing/assignment/transfer/stage/doc logs.
+ */
+export function isHumanRemarkActivity(act: {
+  advisorId: number | null;
+  type: string;
+  direction?: string | null;
+  body?: string | null;
+}): boolean {
+  if (isSystemInternalActivity(act)) return false;
+  if (
+    act.type === "STAGE_CHANGE" ||
+    act.type === "DOCUMENT" ||
+    act.type === "SYSTEM"
+  ) {
+    return false;
+  }
+  const b = (act.body || "").trim();
+  if (!b) return false;
+  if (
+    /^(Lead assigned to |Lead transferred from |Lead verified & approved by |Lead approved by |Lead submitted by |Lead created by |Lead reassigned |Lead captured|Auto-assigned |45s routing window|Meta Lead Form|Submitted Meta|Imported from |Moved stage from |Stage changed |Marked as contacted|Started tracking document |Removed tracked document |Renamed document |Updated document )/i.test(
+      b
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
  * Strips internal ad/platform tracking tags from lead.notes for non-admin advisors
  * while preserving client qualification answers (Living in, Destination, Passport, etc.).
  */

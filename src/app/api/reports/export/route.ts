@@ -4,9 +4,7 @@ import { db } from "@/db";
 import { activities, advisors, leads } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
 import {
-  isSystemInternalActivity,
-  SOURCE_LABELS,
-  type LeadSource,
+  isHumanRemarkActivity,
   type ServiceKey,
 } from "@/lib/domain";
 
@@ -19,29 +17,6 @@ function dubaiDayBounds(dateStr: string): { startMs: number; endMs: number } | n
   const startMs = Date.UTC(year, month, day, 0, 0, 0, 0) - 4 * 3600_000;
   const endMs = Date.UTC(year, month, day, 23, 59, 59, 999) - 4 * 3600_000;
   return { startMs, endMs };
-}
-
-function isHumanRemarkActivity(act: {
-  advisorId: number | null;
-  type: string;
-  direction: string;
-  body: string;
-}): boolean {
-  if (isSystemInternalActivity(act)) return false;
-  const b = act.body.trim();
-  if (!b) return false;
-  if (
-    b.startsWith("Meta Lead Form") ||
-    b.startsWith("Submitted Meta") ||
-    b.startsWith("Lead captured") ||
-    b === "Marked as contacted (15-minute SLA logged)." ||
-    b.startsWith("Moved stage from ") ||
-    b.startsWith("Started tracking document ") ||
-    b.startsWith("Removed tracked document ")
-  ) {
-    return false;
-  }
-  return true;
 }
 
 function formatDubaiDate(d: Date): string {
@@ -59,17 +34,6 @@ function formatDubaiShortDate(d: Date): string {
     day: "2-digit",
     month: "short",
   });
-}
-
-function formatLeadSource(lead: {
-  source: LeadSource;
-  createdByAdvisorId: number | null;
-  campaignName: string;
-}): string {
-  if (lead.createdByAdvisorId !== null || lead.campaignName === "CSV Lead Import") {
-    return "Manual CSV";
-  }
-  return SOURCE_LABELS[lead.source] || lead.source;
 }
 
 function csvCell(val: unknown): string {
@@ -239,12 +203,10 @@ export async function GET(req: NextRequest) {
 
   const includeAdvisorCol = isAdmin && advisorIdNum === null;
   const headers: string[] = [
-    "Lead Name",
-    "Source",
-    "Phone Number",
-    "Status",
-    ...(includeAdvisorCol ? ["Advisor"] : []),
     "Date",
+    "Lead Name",
+    "Phone Number",
+    ...(includeAdvisorCol ? ["Advisor"] : []),
     ...Array.from({ length: maxRemarks }, (_, idx) => `Remark ${idx + 1}`),
   ];
 
@@ -259,14 +221,12 @@ export async function GET(req: NextRequest) {
     });
 
     const row: unknown[] = [
+      formatDubaiDate(lead.createdAt),
       lead.fullName,
-      formatLeadSource(lead),
       lead.phone,
-      lead.stage,
       ...(includeAdvisorCol
         ? [lead.assignedAdvisorId ? advisorMap.get(lead.assignedAdvisorId) || "Unassigned" : "Unassigned"]
         : []),
-      formatDubaiDate(lead.createdAt),
       ...remarkCells,
     ];
 
