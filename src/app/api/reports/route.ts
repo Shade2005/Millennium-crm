@@ -82,6 +82,8 @@ export async function GET(req: NextRequest) {
         id: leads.id,
         fullName: leads.fullName,
         phone: leads.phone,
+        campaignName: leads.campaignName,
+        createdByAdvisorId: leads.createdByAdvisorId,
         service: leads.service,
         stage: leads.stage,
         assignedAdvisorId: leads.assignedAdvisorId,
@@ -135,6 +137,8 @@ export async function GET(req: NextRequest) {
         id: leads.id,
         fullName: leads.fullName,
         phone: leads.phone,
+        campaignName: leads.campaignName,
+        createdByAdvisorId: leads.createdByAdvisorId,
         service: leads.service,
         stage: leads.stage,
         assignedAdvisorId: leads.assignedAdvisorId,
@@ -210,10 +214,18 @@ export async function GET(req: NextRequest) {
   }[] = [];
 
   for (const act of rangeActivities) {
-    if (!isHumanRemarkActivity(act)) continue;
-
     const lead = leadMap.get(act.leadId);
     if (!lead) continue;
+    const isManualCsvLead =
+      lead.createdByAdvisorId !== null || lead.campaignName === "CSV Lead Import";
+    if (
+      !isHumanRemarkActivity(act, {
+        isManualCsvLead,
+        leadCreatedAt: lead.createdAt,
+      })
+    ) {
+      continue;
+    }
     if (serviceParam !== "ALL" && lead.service !== serviceParam) continue;
 
     const effectiveAdvisorId = act.advisorId ?? lead.assignedAdvisorId ?? null;

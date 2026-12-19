@@ -188,7 +188,19 @@ export async function GET(req: NextRequest) {
         .orderBy(asc(activities.createdAt));
 
       for (const act of rows) {
-        if (!isHumanRemarkActivity(act)) continue;
+        const parentLead = leadMap.get(act.leadId);
+        const isManualCsvLead = parentLead
+          ? parentLead.createdByAdvisorId !== null ||
+            parentLead.campaignName === "CSV Lead Import"
+          : false;
+        if (
+          !isHumanRemarkActivity(act, {
+            isManualCsvLead,
+            leadCreatedAt: parentLead?.createdAt ?? null,
+          })
+        ) {
+          continue;
+        }
         const list = remarksByLead.get(act.leadId) ?? [];
         list.push({ body: act.body.trim(), createdAt: act.createdAt });
         remarksByLead.set(act.leadId, list);

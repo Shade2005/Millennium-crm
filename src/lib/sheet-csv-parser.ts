@@ -2,6 +2,7 @@ import Papa from "papaparse";
 import {
   classifyCampaignService,
   inferDefaultsFromPhone,
+  isMetadataNoiseRemark,
   normalizeMetaLanguage,
   type ServiceKey,
 } from "@/lib/domain";
@@ -206,15 +207,7 @@ function isLikelyRemark(cell: string): boolean {
 function isLikelyLocation(cell: string): boolean {
   const t = cell.trim();
   if (!t || t === "#ERROR!") return false;
-  if (/^[A-Z]{2}$/.test(t)) return true;
-  const low = t.toLowerCase();
-  if (
-    /^(dubai|sharjah|ajman|abu dhabi|alain|al ain|ras al khaima|fujairah|umm al quwain|uae|united arab emirates|emirates|deira|india|rajasthan|kolkata|jammu|aligarh|jodhpur|wardha|ghaziabad|kakinada|varanasi|meerut|amritsar|chennai|hyderabad|bangalore|coimbatore|delhi|new delhi|ahmedabad|punjab|haryana|bihar|gujarat|gujrat|malappuram|palakkad|trivandrum|vellore|kathmandu|lalitpur|janakpur|butwal|biratnagar|surkhet|bharatpur|pakistan|sargodha|kabul|chittagong|cameroun|auraiya|jabalpur|pondicherry|kupwara|visakhapatnam|navi mumbai|warangal|mandsaur|udupi|puri|nizamabad|himachal pradesh|tamilnadu|faridabad|latur|nagaon|lahan|tokha|ramban|sullia|amroha|sal|pb|az|du)$/i.test(
-      low
-    )
-  ) {
-    return true;
-  }
+  if (isMetadataNoiseRemark(t)) return true;
   return false;
 }
 
@@ -310,12 +303,10 @@ export function parseAdvisorSheetCsv(csvText: string): ParsedSheetLead[] {
     const remarks: string[] = [];
     for (let i = 0; i < postCells.length; i++) {
       const c = postCells[i];
-      if (i === 0 && isLikelyLocation(c) && !isLikelyRemark(c)) {
-        location = c;
-      } else if (i === 0 && isLikelyLocation(c) && postCells.length > 1) {
-        location = c;
-      } else if (c.toLowerCase() === email.toLowerCase()) {
+      if (c.toLowerCase() === email.toLowerCase()) {
         // skip repeated email in city col
+      } else if (isLikelyLocation(c)) {
+        if (!location) location = c;
       } else {
         remarks.push(c);
       }

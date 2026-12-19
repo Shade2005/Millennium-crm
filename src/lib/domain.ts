@@ -546,16 +546,118 @@ export function isSystemInternalActivity(act: {
   );
 }
 
+const METADATA_NOISE_EXACT = new Set([
+  // Countries & nationalities
+  "india", "indian", "pakistan", "pakistani", "pakstian", "philippines", "philippine",
+  "filipino", "filipina", "nepal", "nepali", "nepalese", "bangladesh", "bangladeshi",
+  "sri lanka", "srilanka", "sri lankan", "srilankan", "uae", "united arab emirates",
+  "emirates", "dubai", "sharjah", "ajman", "abu dhabi", "abudhabi", "al ain", "alain",
+  "fujairah", "ras al khaimah", "ras al khaima", "rak", "umm al quwain", "uaq",
+  "qatar", "oman", "kuwait", "bahrain", "saudi", "saudi arabia", "ksa",
+  "egypt", "egyptian", "nigeria", "nigerian", "kenya", "kenyan", "uganda", "ugandan",
+  "ghana", "ghanaian", "cameroon", "cameroun", "cameroonian", "ethiopia", "ethiopian",
+  "morocco", "moroccan", "sudan", "sudanese", "zimbabwe", "south africa", "tanzania",
+  "rwanda", "zambia", "malawi", "tunisia", "algeria", "afghanistan", "iran", "iraq",
+  "jordan", "lebanon", "syria", "yemen", "singapore", "malaysia", "indonesia",
+  "vietnam", "thailand", "myanmar", "china", "russia", "ukraine", "uk", "usa",
+  "canada", "australia", "poland", "germany", "europe", "malta", "romania",
+  "croatia", "hungary", "lithuania", "latvia", "luxembourg", "ireland", "italy",
+  "france", "spain", "netherlands", "sweden", "norway", "new zealand",
+  // Indian / regional states & major cities
+  "kerala", "bengal", "west bengal", "tamil nadu", "tamilnadu", "karnataka",
+  "maharashtra", "gujarat", "gujrat", "punjab", "haryana", "rajasthan", "bihar",
+  "jharkhand", "odisha", "orissa", "assam", "goa", "kashmir", "jammu",
+  "jammu and kashmir", "himachal", "himachal pradesh", "uttarakhand",
+  "uttar pradesh", "madhya pradesh", "chhattisgarh", "telangana", "andhra",
+  "andhra pradesh", "manipur", "meghalaya", "mizoram", "nagaland", "sikkim",
+  "tripura", "arunachal", "arunachal pradesh", "pondicherry", "puducherry",
+  "delhi", "new delhi", "mumbai", "navi mumbai", "pune", "nagpur", "thane",
+  "kolkata", "calcutta", "chennai", "bangalore", "bengaluru", "hyderabad",
+  "kochi", "cochin", "kozhikode", "calicut", "thrissur", "trivandrum",
+  "thiruvananthapuram", "kannur", "kottayam", "kollam", "malappuram",
+  "palakkad", "alappuzha", "ernakulam", "kasaragod", "wayanad", "idukki",
+  "pathanamthitta", "ahmedabad", "surat", "vadodara", "rajkot", "jaipur",
+  "jodhpur", "udaipur", "lucknow", "kanpur", "varanasi", "agra", "noida",
+  "ghaziabad", "gurgaon", "gurugram", "faridabad", "chandigarh", "amritsar",
+  "ludhiana", "jalandhar", "patiala", "patna", "ranchi", "bhubaneswar",
+  "guwahati", "indore", "bhopal", "jabalpur", "coimbatore", "madurai",
+  "trichy", "salem", "vellore", "mysore", "mangalore", "udupi",
+  "visakhapatnam", "vizag", "vijayawada", "warangal", "deira", "bur dubai",
+  "karama", "al quoz", "jebel ali", "sonapur", "al nahda", "muwaileh", "rolla",
+  "karachi", "lahore", "islamabad", "rawalpindi", "faisalabad", "multan",
+  "peshawar", "quetta", "sialkot", "gujranwala", "sargodha", "kathmandu",
+  "pokhara", "lalitpur", "biratnagar", "butwal", "janakpur", "surkhet",
+  "bharatpur", "dhaka", "chittagong", "sylhet", "manila", "cebu", "davao",
+  "colombo", "kandy", "galle", "kabul", "aligarh", "wardha", "kakinada",
+  "meerut", "auraiya", "kupwara", "mandsaur", "puri", "nizamabad", "latur",
+  "nagaon", "lahan", "tokha", "ramban", "sullia", "amroha",
+  // Languages
+  "english", "hindi", "punjabi", "gujarati", "malayalam", "tamil", "telugu",
+  "kannada", "marathi", "bengali", "urdu", "arabic", "tagalog", "sinhala",
+  "french", "hindi/punjabi/gujarati", "hindi / punjabi / gujarati",
+  "hindi/urdu", "english/hindi", "english/malayalam", "english/tamil",
+  // Generic empty/noise tokens
+  "n/a", "na", "nil", "none", "null", "undefined", "-", "--", ".", "..",
+  "male", "female", "yes", "no", "csv lead", "sheet lead",
+]);
+
+const REAL_REMARK_SIGNAL_REGEX =
+  /\b(nr|n\/r|busy|off|switch\s*off|switched\s*off|ring|ringing|call|called|calling|callback|call\s*back|wa|whatsapp|whats\s*app|msg|message|sent|send|drop|dropped|interest|interested|not\s*interest|visit|office|meet|meeting|doc|docs|document|cv|resume|passport|budget|wrong|invalid|disconnect|disconnected|follow|followup|follow\s*up|tomorrow|today|later|evening|morning|afternoon|next\s*week|next\s*month|paid|retainer|fee|fees|apply|applied|visa|study|work|pr|spoke|talk|talked|explain|explained|share|shared|plan|cancel|reject|rejected|decline|declined|no\s*answer|no\s*response|not\s*answering|not\s*reachable|unreachable|out\s*of\s*service|voice\s*mail|voicemail|line\s*busy|cut\s*the\s*call|hung\s*up|will\s*come|will\s*revert|revert|check|confirm|confirmed|hold|wait|waiting|already|enquir|inquir|location|address|pin|details|info|quote|eligib|process|slot|book|booked|appointment|schedul|interview|salary|job|course|university|college|intake|ielts|degree|diploma|experience)\b/i;
+
+/**
+ * Returns true if a remark text is just a location, state, nationality, language,
+ * country code, phone/email, or other non-remark CSV metadata cell.
+ */
+export function isMetadataNoiseRemark(body?: string | null): boolean {
+  const raw = (body || "").trim();
+  if (!raw) return true;
+  const normalized = raw
+    .toLowerCase()
+    .replace(/[_|]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "");
+  if (!normalized) return true;
+
+  // Allow explicit short real remarks like "NR", "WA", "Off"
+  if (/^(nr|n\/r|wa|off|busy)$/i.test(raw)) return false;
+
+  // Exact match against known countries, nationalities, states, cities, languages
+  if (METADATA_NOISE_EXACT.has(normalized)) return true;
+
+  // 2-letter codes (e.g. "IN", "AE", "KL", "WB", "PH", "PB")
+  if (/^[a-z]{2}$/i.test(normalized)) return true;
+
+  // Pure phone number or email
+  if (/^(p:)?\+?\d[\d\s\-()]{6,}$/.test(raw)) return true;
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) return true;
+
+  // Multi-part slash/comma lists of only known locations/languages (e.g. "Kerala / India", "Hindi, Punjabi")
+  const parts = normalized.split(/[,/]+/).map((p) => p.trim()).filter(Boolean);
+  if (parts.length > 1 && parts.every((p) => METADATA_NOISE_EXACT.has(p))) {
+    return true;
+  }
+
+  return false;
+}
+
 /**
  * Returns true ONLY for real human-written remarks/interactions (calls, WhatsApps,
- * meetings, emails, notes), excluding all system/routing/assignment/transfer/stage/doc logs.
+ * meetings, emails, notes), excluding all system/routing/assignment/transfer/stage/doc logs
+ * and CSV-imported demographic/location noise (e.g. "Kerala", "Bengal", "Filipino").
  */
-export function isHumanRemarkActivity(act: {
-  advisorId: number | null;
-  type: string;
-  direction?: string | null;
-  body?: string | null;
-}): boolean {
+export function isHumanRemarkActivity(
+  act: {
+    advisorId: number | null;
+    type: string;
+    direction?: string | null;
+    body?: string | null;
+    createdAt?: Date | string | null;
+  },
+  context?: {
+    isManualCsvLead?: boolean;
+    leadCreatedAt?: Date | string | null;
+  }
+): boolean {
   if (isSystemInternalActivity(act)) return false;
   if (
     act.type === "STAGE_CHANGE" ||
@@ -573,6 +675,25 @@ export function isHumanRemarkActivity(act: {
   ) {
     return false;
   }
+  if (isMetadataNoiseRemark(b)) return false;
+
+  // For Manual CSV leads, auto-imported CSV cells saved at import time (within 10m of lead.createdAt)
+  // that are 1-2 words with no real remark signal (e.g. an unlisted city/nationality/job tag) are not real remarks.
+  if (context?.isManualCsvLead && act.createdAt && context.leadCreatedAt) {
+    const actMs = new Date(act.createdAt).getTime();
+    const leadMs = new Date(context.leadCreatedAt).getTime();
+    if (
+      !Number.isNaN(actMs) &&
+      !Number.isNaN(leadMs) &&
+      Math.abs(actMs - leadMs) <= 10 * 60_000
+    ) {
+      const wordCount = b.split(/\s+/).filter(Boolean).length;
+      if (wordCount <= 2 && !REAL_REMARK_SIGNAL_REGEX.test(b)) {
+        return false;
+      }
+    }
+  }
+
   return true;
 }
 
