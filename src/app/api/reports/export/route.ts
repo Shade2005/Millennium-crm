@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, or } from "drizzle-orm";
+import ExcelJS from "exceljs";
 import { db } from "@/db";
 import { activities, advisors, leads } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
@@ -35,6 +36,27 @@ function formatDubaiShortDate(d: Date): string {
     day: "2-digit",
     month: "short",
   });
+}
+
+function sanitizeSheetName(raw: string, used: Set<string>): string {
+  const base = (raw || "Advisor")
+    .replace(/[:\\/?*[\]]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 31) || "Advisor";
+  if (!used.has(base.toLowerCase())) {
+    used.add(base.toLowerCase());
+    return base;
+  }
+  for (let n = 2; n < 99; n++) {
+    const suffix = ` (${n})`;
+    const candidate = `${base.slice(0, 31 - suffix.length)}${suffix}`;
+    if (!used.has(candidate.toLowerCase())) {
+      used.add(candidate.toLowerCase());
+      return candidate;
+    }
+  }
+  return base;
 }
 
 function csvCell(val: unknown): string {
@@ -156,8 +178,14 @@ export async function GET(req: NextRequest) {
       .orderBy(desc(activities.createdAt))
       .limit(5000),
     db
-      .select({ id: advisors.id, name: advisors.name })
-      .from(advisors),
+      .select({
+        id: advisors.id,
+        name: advisors.name,
+        role: advisors.role,
+        active: advisors.active,
+      })
+      .from(advisors)
+      .orderBy(advisors.id),
   ]);
 
   const advisorMap = new Map(allAdvisors.map((a) => [a.id, a.name]));
@@ -232,17 +260,133 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  const dateSlug =
+    fromParam && toParam
+      ? fromParam === toParam
+        ? fromParam
+        : `${fromParam}-to-${toParam}`
+      : fromParam || "all-time";
+
+  // Admin "Overall Team" export -> Multi-tab Excel workbook (.xlsx), one tab per team member
+  if (isAdmin && advisorIdNum === null) {
+    const leadsByAdvisorId = new Map<number | null, typeof exportLeads>();
+    for (const lead of exportLeads) {
+      const key = lead.assignedAdvisorId ?? null;
+      const bucket = leadsByAdvisorId.get(key) ?? [];
+      bucket.push(lead);
+      leadsByAdvisorId.set(key, bucket);
+    }
+
+    const salesTeam = allAdvisors
+      .filter((a) => a.role !== "admin" && a.active)
+      .sort((a, b) => {
+        const diff =
+          (leadsByAdvisorId.get(b.id)?.length ?? 0) -
+          (leadsByAdvisorId.get(a.id)?.length ?? 0);
+        if (diff !== 0) return diff;
+        return a.name.localeCompare(b.name);
+      });
+
+    const tabs: { name: string; rows: typeof exportLeads }[] = salesTeam.map(
+      (adv) => ({
+        name: adv.name,
+        rows: leadsByAdvisorId.get(adv.id) ?? [],
+      })
+    );
+
+    // Include any other advisor (e.g. inactive/admin) who has leads in this export
+    for (const [advId, rows] of leadsByAdvisorId.entries()) {
+      if (advId === null || rows.length === 0) continue;
+      if (!salesTeam.some((a) => a.id === advId)) {
+        tabs.push({ name: advisorMap.get(advId) || `Advisor ${advId}`, rows });
+      }
+    }
+
+    const unassignedRows = leadsByAdvisorId.get(null) ?? [];
+    if (unassignedRows.length > 0) {
+      tabs.push({ name: "Unassigned", rows: unassignedRows });
+    }
+
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = "Millennium Advisory CRM";
+    workbook.created = new Date();
+
+    const usedNames = new Set<string>();
+    for (const tab of tabs) {
+      const sheet = workbook.addWorksheet(sanitizeSheetName(tab.name, usedNames), {
+        views: [{ state: "frozen", ySplit: 1 }],
+      });
+
+      let tabMaxRemarks = 1;
+      for (const lead of tab.rows) {
+        const len = remarksByLead.get(lead.id)?.length ?? 0;
+        if (len > tabMaxRemarks) tabMaxRemarks = len;
+      }
+
+      const headers = [
+        "Date",
+        "Lead Name",
+        "Phone Number",
+        ...Array.from({ length: tabMaxRemarks }, (_, idx) => `Remark ${idx + 1}`),
+      ];
+
+      sheet.columns = headers.map((header, idx) => ({
+        header,
+        key: `col_${idx}`,
+        width: idx === 0 ? 15 : idx === 1 ? 26 : idx === 2 ? 19 : 48,
+      }));
+
+      const headerRow = sheet.getRow(1);
+      headerRow.font = { bold: true, size: 11, color: { argb: "FF181817" } };
+      headerRow.fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: "FFF3F4F6" },
+      };
+      headerRow.alignment = { vertical: "middle" };
+      headerRow.height = 24;
+
+      for (const lead of tab.rows) {
+        const leadRemarks = remarksByLead.get(lead.id) ?? [];
+        const remarkCells = Array.from({ length: tabMaxRemarks }, (_, idx) => {
+          const r = leadRemarks[idx];
+          if (!r) return "";
+          return `[${formatDubaiShortDate(r.createdAt)}] ${r.body}`;
+        });
+        const addedRow = sheet.addRow([
+          formatDubaiDate(lead.createdAt),
+          lead.fullName,
+          lead.phone,
+          ...remarkCells,
+        ]);
+        addedRow.alignment = { vertical: "top", wrapText: true };
+      }
+    }
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    const filename = `millennium-report-team-${dateSlug}.xlsx`;
+
+    return new NextResponse(Buffer.from(buffer), {
+      status: 200,
+      headers: {
+        "Content-Type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": `attachment; filename="${filename}"`,
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
+  // Individual advisor export -> Clean single-sheet CSV
   let maxRemarks = 1;
   for (const list of remarksByLead.values()) {
     if (list.length > maxRemarks) maxRemarks = list.length;
   }
 
-  const includeAdvisorCol = isAdmin && advisorIdNum === null;
   const headers: string[] = [
     "Date",
     "Lead Name",
     "Phone Number",
-    ...(includeAdvisorCol ? ["Advisor"] : []),
     ...Array.from({ length: maxRemarks }, (_, idx) => `Remark ${idx + 1}`),
   ];
 
@@ -260,9 +404,6 @@ export async function GET(req: NextRequest) {
       formatDubaiDate(lead.createdAt),
       lead.fullName,
       lead.phone,
-      ...(includeAdvisorCol
-        ? [lead.assignedAdvisorId ? advisorMap.get(lead.assignedAdvisorId) || "Unassigned" : "Unassigned"]
-        : []),
       ...remarkCells,
     ];
 
@@ -275,12 +416,6 @@ export async function GET(req: NextRequest) {
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, "-")
       : "team";
-  const dateSlug =
-    fromParam && toParam
-      ? fromParam === toParam
-        ? fromParam
-        : `${fromParam}-to-${toParam}`
-      : fromParam || "all-time";
   const filename = `millennium-report-${scopeSlug}-${dateSlug}.csv`;
 
   // UTF-8 BOM so Excel opens cleanly with symbols and names intact

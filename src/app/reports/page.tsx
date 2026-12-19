@@ -454,7 +454,13 @@ export default function ReportsPage() {
             className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-4 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)] disabled:opacity-50"
           >
             <Download className="h-4 w-4" strokeWidth={1.6} />
-            <span>{exportingCsv ? "Exporting..." : "Download CSV"}</span>
+            <span>
+              {exportingCsv
+                ? "Exporting..."
+                : isAdmin && advisorFilter === "ALL"
+                ? "Download Excel"
+                : "Download CSV"}
+            </span>
           </button>
         </div>
 
