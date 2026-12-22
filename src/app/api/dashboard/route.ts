@@ -196,7 +196,7 @@ export async function GET() {
 
   const leaderboard = isAdmin
     ? allAdvisors
-        .filter((a) => a.role !== "admin" && a.active)
+        .filter((a) => a.role === "advisor" && a.active)
         .map((a) => {
           const owned = allLeads.filter((l) => l.assignedAdvisorId === a.id);
           const closedAed = owned.reduce((s, l) => s + (l.retainerPaidAed || 0), 0);

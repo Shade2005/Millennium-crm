@@ -175,6 +175,7 @@ export function ProcessingContactDrawer({
   const [taskAssigneeId, setTaskAssigneeId] = useState<string>("");
   const [taskDesc, setTaskDesc] = useState("");
   const [savingTask, setSavingTask] = useState(false);
+  const [deletingContact, setDeletingContact] = useState(false);
 
   const loadDetail = useCallback(async (id: number, silent = false) => {
     if (!silent) setLoading(true);
@@ -391,6 +392,30 @@ export function ProcessingContactDrawer({
     onUpdated();
   }
 
+  async function handleDeleteContact() {
+    if (!contact || deletingContact) return;
+    const confirmed = window.confirm(
+      `Delete "${contact.fullName}"? This will permanently remove the contact along with its uploaded documents, tasks, and notes.`
+    );
+    if (!confirmed) return;
+
+    setDeletingContact(true);
+    try {
+      const res = await fetch(`/api/processing/contacts/${contact.id}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        toast({ message: "Could not delete contact", tone: "danger" });
+        return;
+      }
+      toast({ message: `Deleted ${contact.fullName}`, tone: "success" });
+      onUpdated();
+      onClose();
+    } finally {
+      setDeletingContact(false);
+    }
+  }
+
   return (
     <dialog
       ref={dialogRef}
@@ -435,14 +460,26 @@ export function ProcessingContactDrawer({
                   )}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close contact drawer"
-                className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-              >
-                <X className="h-4 w-4" strokeWidth={1.6} />
-              </button>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  disabled={deletingContact}
+                  onClick={handleDeleteContact}
+                  aria-label="Delete contact"
+                  title="Delete contact"
+                  className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-rose-50 hover:text-[var(--status-danger)] disabled:opacity-50"
+                >
+                  <Trash2 className="h-4 w-4" strokeWidth={1.6} />
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close contact drawer"
+                  className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                >
+                  <X className="h-4 w-4" strokeWidth={1.6} />
+                </button>
+              </div>
             </div>
 
             {/* Segmented tabs */}

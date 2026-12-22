@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { RefreshCw, Send } from "lucide-react";
+import { AlertTriangle, RefreshCw, Send } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useToast } from "@/components/ToastProvider";
 
@@ -29,12 +29,12 @@ export default function ProcessingEmailSyncPage() {
   const { toast } = useToast();
 
   const [mailStatus, setMailStatus] = useState<MailStatus>({
-    email: "processing@millenniumadvisoryservices.com",
+    email: "processofficer@millenniumadvisoryservices.com",
     configured: false,
     lastSyncedAt: null,
     lastSyncSummary: "",
   });
-  const [gmailEmail, setGmailEmail] = useState("processing@millenniumadvisoryservices.com");
+  const [gmailEmail, setGmailEmail] = useState("processofficer@millenniumadvisoryservices.com");
   const [gmailAppPassword, setGmailAppPassword] = useState("");
   const [testRecipient, setTestRecipient] = useState("");
   const [syncingMail, setSyncingMail] = useState(false);
@@ -46,7 +46,7 @@ export default function ProcessingEmailSyncPage() {
     if (res.ok) {
       const mJson = await res.json();
       setMailStatus(mJson);
-      setGmailEmail(mJson.email || "processing@millenniumadvisoryservices.com");
+      setGmailEmail(mJson.email || "processofficer@millenniumadvisoryservices.com");
     }
   }, []);
 
@@ -144,6 +144,21 @@ export default function ProcessingEmailSyncPage() {
               Last synced: <strong className="text-[var(--text-primary)]">{formatDubaiDateTime(mailStatus.lastSyncedAt)}</strong>
             </div>
           )}
+        </div>
+
+        {/* Warning Banner */}
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-2xl border border-red-300 bg-red-50 px-4 py-3.5 text-[13px] text-red-900"
+        >
+          <AlertTriangle
+            className="mt-0.5 h-4 w-4 shrink-0 text-red-600"
+            strokeWidth={1.8}
+          />
+          <div>
+            <strong className="font-semibold">Do not change these details.</strong>{" "}
+            Modifying the Gmail address, App Password, or sync settings below can break automatic Sent Mail contact syncing and task deadline reminder emails for the entire processing team.
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">

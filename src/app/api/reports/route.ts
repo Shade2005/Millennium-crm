@@ -154,7 +154,7 @@ export async function GET(req: NextRequest) {
   ]);
 
   const advisorMap = new Map(allAdvisors.map((a) => [a.id, a]));
-  const salesAdvisors = allAdvisors.filter((a) => a.role !== "admin" && a.active);
+  const salesAdvisors = allAdvisors.filter((a) => a.role === "advisor" && a.active);
 
   const scopedLeads =
     advisorParam === "ALL"

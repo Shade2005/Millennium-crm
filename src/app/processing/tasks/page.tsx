@@ -464,7 +464,7 @@ export default function ProcessingTasksPage() {
                   type="text"
                   value={tNotifyEmails}
                   onChange={(e) => setTNotifyEmails(e.target.value)}
-                  placeholder="processing@millenniumadvisoryservices.com"
+                  placeholder="processofficer@millenniumadvisoryservices.com"
                   className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-[13px]"
                 />
               </div>

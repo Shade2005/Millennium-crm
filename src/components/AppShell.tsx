@@ -116,6 +116,9 @@ export function AppShell({
   const [pendingHref, setPendingHref] = useState<string | null>(null);
   const [teamCollapsed, setTeamCollapsed] = useState(cachedTeamCollapsed);
   const [servicesCollapsed, setServicesCollapsed] = useState(true);
+  const [processingExpanded, setProcessingExpanded] = useState(
+    () => pathname.startsWith("/processing")
+  );
   const [currentQuick, setCurrentQuick] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<AdvisorDTO | null>(cachedUser);
   const [advisors, setAdvisors] = useState<AdvisorDTO[]>(cachedAdvisors);
@@ -146,6 +149,9 @@ export function AppShell({
 
   useEffect(() => {
     setPendingHref(null);
+    if (pathname.startsWith("/processing")) {
+      setProcessingExpanded(true);
+    }
     if (typeof window !== "undefined") {
       const sp = new URLSearchParams(window.location.search);
       setCurrentQuick(sp.get("quick"));
@@ -499,19 +505,60 @@ export function AppShell({
               Management
             </div>
             <nav aria-label="Admin navigation" className="space-y-1">
-              {ADMIN_NAV.map(renderNavLink)}
-            </nav>
-          </div>
-        )}
-
-        {/* Admin Processing Sub-Navigation when inside /processing */}
-        {isAdmin && pathname.startsWith("/processing") && (
-          <div className="space-y-1.5">
-            <div className="px-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Processing Team
-            </div>
-            <nav aria-label="Processing navigation" className="space-y-1">
-              {PROCESSING_NAV.map(renderNavLink)}
+              {ADMIN_NAV.map((item) => {
+                if (item.href !== "/processing") {
+                  return renderNavLink(item);
+                }
+                const Icon = item.icon;
+                const inProcessing = pathname.startsWith("/processing");
+                return (
+                  <div key="/processing" className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => setProcessingExpanded((prev) => !prev)}
+                      aria-expanded={processingExpanded}
+                      className={`group relative flex h-9 w-full items-center justify-between rounded-lg px-2.5 text-[14px] transition-[background-color,color] duration-150 ${
+                        inProcessing
+                          ? "bg-[var(--brand-blue-soft)] font-medium text-[var(--brand-blue)]"
+                          : "text-[var(--text-secondary)] hover:bg-[var(--brand-blue-soft)] hover:font-medium hover:text-[var(--brand-blue)]"
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[var(--brand-blue)] transition-opacity duration-150 ${
+                          inProcessing ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                        }`}
+                      />
+                      <span className="flex items-center gap-2.5">
+                        <Icon
+                          className={`h-4 w-4 transition-colors duration-150 ${
+                            inProcessing
+                              ? "text-[var(--brand-blue)]"
+                              : "text-[var(--text-muted)] group-hover:text-[var(--brand-blue)]"
+                          }`}
+                          strokeWidth={1.5}
+                        />
+                        <span>{item.label}</span>
+                      </span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                          processingExpanded ? "rotate-0" : "-rotate-90"
+                        } ${
+                          inProcessing
+                            ? "text-[var(--brand-blue)]"
+                            : "text-[var(--text-muted)] group-hover:text-[var(--brand-blue)]"
+                        }`}
+                        strokeWidth={1.75}
+                      />
+                    </button>
+                    {processingExpanded && (
+                      <div className="animate-fade-in ml-3 space-y-1 border-l border-[var(--border-hairline)] pl-2">
+                        {PROCESSING_NAV.map(renderNavLink)}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </nav>
           </div>
         )}

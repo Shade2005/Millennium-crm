@@ -6,6 +6,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
@@ -227,6 +228,26 @@ export default function ProcessingContactsPage() {
     }
   }
 
+  async function handleDeleteContact(contact: ProcessingContactRow) {
+    const confirmed = window.confirm(
+      `Delete "${contact.fullName}"? This will permanently remove the contact along with its uploaded documents, tasks, and notes.`
+    );
+    if (!confirmed) return;
+
+    const res = await fetch(`/api/processing/contacts/${contact.id}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      toast({ message: "Could not delete contact", tone: "danger" });
+      return;
+    }
+    if (selectedContactId === contact.id) {
+      setSelectedContactId(null);
+    }
+    toast({ message: `Deleted ${contact.fullName}`, tone: "success" });
+    await loadContacts(true);
+  }
+
   const storageTone =
     storage.usedPct >= 90
       ? "border-rose-300 bg-rose-50 text-rose-700"
@@ -244,7 +265,7 @@ export default function ProcessingContactsPage() {
               Contacts
             </h1>
             <p className="text-[13px] text-[var(--text-muted)]">
-              Applicants and contacts synced from processing@millenniumadvisoryservices.com — shared across the processing team
+              Applicants and contacts synced from processofficer@millenniumadvisoryservices.com — shared across the processing team
             </p>
           </div>
 
@@ -258,19 +279,6 @@ export default function ProcessingContactsPage() {
                 {formatBytes(storage.usedBytes)} / 1 GB ({storage.usedPct}%)
               </span>
             </div>
-
-            <button
-              type="button"
-              disabled={syncingMail}
-              onClick={handleSyncSentMail}
-              className="inline-flex h-10 items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3.5 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${syncingMail ? "animate-spin" : ""}`}
-                strokeWidth={1.7}
-              />
-              <span>{syncingMail ? "Syncing..." : "Sync Sent Mail"}</span>
-            </button>
 
             <button
               type="button"
@@ -322,9 +330,25 @@ export default function ProcessingContactsPage() {
             ]}
           />
 
-          <span className="ml-auto tabular-nums text-[12.5px] text-[var(--text-muted)]">
-            {filteredContacts.length} contact{filteredContacts.length === 1 ? "" : "s"}
-          </span>
+          <div className="ml-auto flex items-center gap-2">
+            <span className="tabular-nums text-[12.5px] text-[var(--text-muted)]">
+              {filteredContacts.length} contact{filteredContacts.length === 1 ? "" : "s"}
+            </span>
+            <button
+              type="button"
+              disabled={syncingMail}
+              onClick={handleSyncSentMail}
+              title="Refresh contacts & sync Sent Mail"
+              aria-label="Refresh contacts and sync Sent Mail"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 text-[12.5px] font-medium text-[var(--text-primary)] shadow-xs transition-colors hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${syncingMail ? "animate-spin" : ""}`}
+                strokeWidth={1.8}
+              />
+              <span>{syncingMail ? "Syncing..." : "Refresh"}</span>
+            </button>
+          </div>
         </div>
 
         {/* Contacts Table */}
@@ -347,7 +371,8 @@ export default function ProcessingContactsPage() {
                     <th className="py-3 px-3">Status</th>
                     <th className="py-3 px-3 text-right">Docs</th>
                     <th className="py-3 px-3 text-right">Open Tasks</th>
-                    <th className="py-3 pl-3 pr-5 text-right">Last Emailed</th>
+                    <th className="py-3 px-3 text-right">Last Emailed</th>
+                    <th className="py-3 pl-2 pr-5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-hairline)] text-[13.5px]">
@@ -402,8 +427,22 @@ export default function ProcessingContactsPage() {
                           <span className="text-[var(--text-muted)]">0</span>
                         )}
                       </td>
-                      <td className="tabular-nums py-3.5 pl-3 pr-5 text-right text-[12.5px] text-[var(--text-muted)]">
+                      <td className="tabular-nums py-3.5 px-3 text-right text-[12.5px] text-[var(--text-muted)]">
                         {formatDubaiDateTime(c.lastEmailedAt)}
+                      </td>
+                      <td
+                        className="py-3.5 pl-2 pr-5 text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteContact(c)}
+                          aria-label={`Delete ${c.fullName}`}
+                          title="Delete contact"
+                          className="inline-flex rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-rose-50 hover:text-[var(--status-danger)]"
+                        >
+                          <Trash2 className="h-4 w-4" strokeWidth={1.6} />
+                        </button>
                       </td>
                     </tr>
                   ))}

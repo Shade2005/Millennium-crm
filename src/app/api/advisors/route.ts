@@ -7,6 +7,11 @@ import { advisors } from "@/db/schema";
 import { getAwayAdvisorIds } from "@/lib/advisor-availability";
 import { requireAdmin, requireAuth } from "@/lib/auth";
 
+const HIDDEN_TEAM_EMAILS = new Set([
+  "processing@millenniumadvisoryservices.com",
+  "processofficer@millenniumadvisoryservices.com",
+]);
+
 const AVATAR_PALETTE = [
   "#181817",
   "#2C2B29",
@@ -57,10 +62,12 @@ export async function GET(req: NextRequest) {
     getAwayAdvisorIds(),
   ]);
 
-  const enriched = rows.map((r) => ({
-    ...r,
-    onDuty: !awayIds.has(r.id),
-  }));
+  const enriched = rows
+    .filter((r) => !HIDDEN_TEAM_EMAILS.has(r.email.toLowerCase().trim()))
+    .map((r) => ({
+      ...r,
+      onDuty: !awayIds.has(r.id),
+    }));
 
   // Non-admins only receive their own advisor record
   if (auth.advisor.role !== "admin") {

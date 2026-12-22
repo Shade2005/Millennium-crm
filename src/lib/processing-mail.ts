@@ -11,7 +11,7 @@ import {
 } from "@/db/schema";
 
 const MAIL_SETTINGS_KEY = "processing_mail_config";
-const DEFAULT_PROCESSING_EMAIL = "processing@millenniumadvisoryservices.com";
+const DEFAULT_PROCESSING_EMAIL = "processofficer@millenniumadvisoryservices.com";
 const INTERNAL_DOMAIN = "millenniumadvisoryservices.com";
 
 export interface ProcessingMailConfig {
@@ -51,19 +51,31 @@ export async function saveProcessingMailConfig(
   patch: Partial<ProcessingMailConfig>
 ): Promise<ProcessingMailConfig> {
   const current = await getProcessingMailConfig();
+  const nextEmail = (patch.email ?? current.email).trim().toLowerCase();
+  const emailChanged = nextEmail !== current.email;
   const next: ProcessingMailConfig = {
-    email: (patch.email ?? current.email).trim().toLowerCase(),
+    email: nextEmail,
     appPassword:
       patch.appPassword !== undefined
         ? patch.appPassword.replace(/\s+/g, "")
         : current.appPassword,
     lastSyncedUid:
-      patch.lastSyncedUid !== undefined ? patch.lastSyncedUid : current.lastSyncedUid,
+      patch.lastSyncedUid !== undefined
+        ? patch.lastSyncedUid
+        : emailChanged
+        ? 0
+        : current.lastSyncedUid,
     lastSyncedAt:
-      patch.lastSyncedAt !== undefined ? patch.lastSyncedAt : current.lastSyncedAt,
+      patch.lastSyncedAt !== undefined
+        ? patch.lastSyncedAt
+        : emailChanged
+        ? null
+        : current.lastSyncedAt,
     lastSyncSummary:
       patch.lastSyncSummary !== undefined
         ? patch.lastSyncSummary
+        : emailChanged
+        ? ""
         : current.lastSyncSummary,
   };
 
