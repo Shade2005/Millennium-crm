@@ -194,6 +194,7 @@ function PipelineContent() {
   const [leads, setLeads] = useState<LeadSummaryDTO[]>([]);
   const [totalMatching, setTotalMatching] = useState<number>(0);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [loadingMoreCols, setLoadingMoreCols] = useState<Record<string, boolean>>({});
   const [pipelineSummary, setPipelineSummary] = useState<{
     totalAll: number;
     stageCounts: Record<string, number>;
@@ -354,9 +355,9 @@ function PipelineContent() {
   }, [search]);
 
   const buildPipelineLeadsUrl = useCallback(
-    (offset = 0, limit = 200) => {
+    (offset = 0, limit = 200, stage?: string) => {
       const p = new URLSearchParams();
-      p.set("includePipelineSummary", "1");
+      if (!stage) p.set("includePipelineSummary", "1");
       p.set("limit", String(limit));
       p.set("offset", String(offset));
       p.set("sort", "NEWEST");
@@ -364,6 +365,7 @@ function PipelineContent() {
       if (advisorId !== "ALL") p.set("advisorId", advisorId);
       if (quickFilter !== "ALL") p.set("quick", quickFilter);
       if (debouncedSearch) p.set("search", debouncedSearch);
+      if (stage) p.set("stage", stage);
       return `/api/leads?${p.toString()}`;
     },
     [service, advisorId, quickFilter, debouncedSearch]
@@ -402,6 +404,33 @@ function PipelineContent() {
     },
     [buildPipelineLeadsUrl]
   );
+
+  async function handleLoadMoreStage(stage: string, loadedCount: number) {
+    if (loadingMoreCols[stage]) return;
+    setLoadingMoreCols((prev) => ({ ...prev, [stage]: true }));
+    try {
+      const res = await fetch(buildPipelineLeadsUrl(loadedCount, 40, stage));
+      if (!res.ok) return;
+      const json = await res.json();
+      const nextRows: LeadSummaryDTO[] = json.leads ?? [];
+      if (nextRows.length > 0) {
+        setLeads((cur) => {
+          const seen = new Set(cur.map((x) => x.id));
+          const merged = [...cur];
+          for (const r of nextRows) {
+            if (!seen.has(r.id)) merged.push(r);
+          }
+          return merged;
+        });
+      }
+      setColumnLimits((prev) => ({
+        ...prev,
+        [stage]: Math.max(prev[stage] ?? 40, loadedCount + Math.max(nextRows.length, 40)),
+      }));
+    } finally {
+      setLoadingMoreCols((prev) => ({ ...prev, [stage]: false }));
+    }
+  }
 
   async function handleLoadMoreServer() {
     if (loadingMore) return;
@@ -1187,7 +1216,7 @@ function PipelineContent() {
                         (pipelineSummary?.stageCounts?.[col] ?? 0) > colLeads.length) && (
                         <button
                           type="button"
-                          disabled={loadingMore}
+                          disabled={Boolean(loadingMoreCols[col])}
                           onClick={() => {
                             if (colLeads.length > (columnLimits[col] ?? 40)) {
                               setColumnLimits((prev) => ({
@@ -1195,16 +1224,12 @@ function PipelineContent() {
                                 [col]: (prev[col] ?? 40) + 40,
                               }));
                             } else {
-                              handleLoadMoreServer();
-                              setColumnLimits((prev) => ({
-                                ...prev,
-                                [col]: (prev[col] ?? 40) + 150,
-                              }));
+                              handleLoadMoreStage(col, colLeads.length);
                             }
                           }}
                           className="w-full rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] py-2 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-band)] hover:text-[var(--text-primary)] disabled:opacity-50"
                         >
-                          {loadingMore
+                          {loadingMoreCols[col]
                             ? "Loading..."
                             : `Show more (${Math.max(colLeads.length, pipelineSummary?.stageCounts?.[col] ?? colLeads.length) - Math.min(colLeads.length, columnLimits[col] ?? 40)} remaining)`}
                         </button>
