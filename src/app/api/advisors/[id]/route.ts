@@ -11,7 +11,7 @@ const updateAdvisorSchema = z.object({
   name: z.string().min(2).optional(),
   email: z.string().email().optional(),
   password: z.string().min(6).optional(),
-  role: z.enum(["admin", "advisor"]).optional(),
+  role: z.enum(["admin", "advisor", "ops"]).optional(),
   title: z.string().min(1).optional(),
   languages: z.array(z.string()).min(1).optional(),
   services: z

@@ -22,6 +22,9 @@ import {
   Clock,
   FileBarChart2,
   CalendarClock,
+  FolderKanban,
+  FileText,
+  Mail,
 } from "lucide-react";
 import { CommandPalette } from "@/components/CommandPalette";
 import { AppShellSkeleton } from "@/components/Skeletons";
@@ -36,6 +39,7 @@ interface AppShellProps {
   handoverCount?: number;
   overdueCount?: number;
   requireAdminPage?: boolean;
+  requireOpsOrAdminPage?: boolean;
   onUserLoaded?: (user: AdvisorDTO) => void;
   onSelectLead?: (leadId: number) => void;
   onAddLead?: () => void;
@@ -52,8 +56,16 @@ const WORKSPACE_NAV = [
 const ADMIN_NAV = [
   { href: "/assign", label: "Assign leads", icon: ArrowLeftRight },
   { href: "/reports", label: "Reports", icon: FileBarChart2 },
+  { href: "/processing", label: "Processing", icon: FolderKanban },
   { href: "/campaigns", label: "Campaigns", icon: BarChart3 },
   { href: "/settings", label: "Settings", icon: Settings },
+];
+
+const PROCESSING_NAV = [
+  { href: "/processing", label: "Contacts", icon: FolderKanban },
+  { href: "/processing/tasks", label: "Tasks & Deadlines", icon: CheckSquare },
+  { href: "/processing/documents", label: "Documents", icon: FileText },
+  { href: "/processing/email", label: "Email Sync", icon: Mail },
 ];
 
 const SERVICE_NAV: { key: ServiceKey; label: string; icon: React.ElementType }[] = [
@@ -84,6 +96,7 @@ export function AppShell({
   handoverCount,
   overdueCount,
   requireAdminPage = false,
+  requireOpsOrAdminPage = false,
   onUserLoaded,
   onSelectLead,
   onAddLead,
@@ -142,6 +155,7 @@ export function AppShell({
   useEffect(() => {
     function handleShortcut(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        if (cachedUser?.role === "ops") return;
         e.preventDefault();
         setPaletteOpen((prev) => !prev);
       }
@@ -154,7 +168,15 @@ export function AppShell({
     let active = true;
     if (cachedUser) {
       if (requireAdminPage && cachedUser.role !== "admin") {
+        router.replace(cachedUser.role === "ops" ? "/processing" : "/");
+        return;
+      }
+      if (requireOpsOrAdminPage && cachedUser.role !== "admin" && cachedUser.role !== "ops") {
         router.replace("/");
+        return;
+      }
+      if (cachedUser.role === "ops" && !pathname.startsWith("/processing")) {
+        router.replace("/processing");
         return;
       }
       onUserLoaded?.(cachedUser);
@@ -186,7 +208,15 @@ export function AppShell({
         }
         cachedUser = user;
         if (requireAdminPage && user.role !== "admin") {
+          router.replace(user.role === "ops" ? "/processing" : "/");
+          return;
+        }
+        if (requireOpsOrAdminPage && user.role !== "admin" && user.role !== "ops") {
           router.replace("/");
+          return;
+        }
+        if (user.role === "ops" && !pathname.startsWith("/processing")) {
+          router.replace("/processing");
           return;
         }
         setCurrentUser(user);
@@ -211,9 +241,9 @@ export function AppShell({
     };
   }, [requireAdminPage, router, onUserLoaded]);
 
-  // Live background sync (5s while tab visible) so approved/assigned leads appear instantly with toast notifications
+  // Live background sync (sales leads & follow-ups only — skipped for Processing team)
   useEffect(() => {
-    if (!authChecked || !currentUser) return;
+    if (!authChecked || !currentUser || currentUser.role === "ops") return;
     let active = true;
 
     async function pollSync() {
@@ -309,6 +339,7 @@ export function AppShell({
   }
 
   const isAdmin = currentUser?.role === "admin";
+  const isOps = currentUser?.role === "ops";
 
   const renderNavLink = (item: {
     href: string;
@@ -323,6 +354,8 @@ export function AppShell({
       ? pathname === "/pipeline" && currentQuick === quickTarget
       : item.href === "/pipeline"
       ? pathname === "/pipeline" && !currentQuick
+      : item.href === "/processing"
+      ? pathname === "/processing"
       : item.href === "/"
       ? pathname === "/"
       : pathname.startsWith(item.href);
@@ -394,7 +427,7 @@ export function AppShell({
       <div className="space-y-6">
         {/* Brand wordmark */}
         <div className="flex items-center justify-between px-2">
-          <Link href="/" className="flex items-center">
+          <Link href={isOps ? "/processing" : "/"} className="flex items-center">
             <img
               src="/millennium-logo.png"
               alt="Millennium Advisory"
@@ -411,7 +444,8 @@ export function AppShell({
           </button>
         </div>
 
-        {/* Global Command Palette Trigger */}
+        {/* Global Command Palette Trigger (Sales & Admin only) */}
+        {!isOps && (
         <button
           type="button"
           onClick={() => {
@@ -428,8 +462,19 @@ export function AppShell({
             ⌘K
           </kbd>
         </button>
+        )}
 
         {/* Primary navigation */}
+        {isOps ? (
+          <div className="space-y-1.5">
+            <div className="px-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Processing Team
+            </div>
+            <nav aria-label="Processing navigation" className="space-y-1">
+              {PROCESSING_NAV.map(renderNavLink)}
+            </nav>
+          </div>
+        ) : (
         <div className="space-y-1.5">
           <div className="px-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             {isAdmin ? "Workspace" : "My Work"}
@@ -445,6 +490,7 @@ export function AppShell({
               })}
           </nav>
         </div>
+        )}
 
         {/* Admin Management */}
         {isAdmin && (
@@ -458,7 +504,20 @@ export function AppShell({
           </div>
         )}
 
-        {/* Filter by Service (collapsible) */}
+        {/* Admin Processing Sub-Navigation when inside /processing */}
+        {isAdmin && pathname.startsWith("/processing") && (
+          <div className="space-y-1.5">
+            <div className="px-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Processing Team
+            </div>
+            <nav aria-label="Processing navigation" className="space-y-1">
+              {PROCESSING_NAV.map(renderNavLink)}
+            </nav>
+          </div>
+        )}
+
+        {/* Filter by Service (collapsible — hidden for Processing team) */}
+        {!isOps && (
         <div className="space-y-1.5">
           <button
             type="button"
@@ -508,11 +567,12 @@ export function AppShell({
             </div>
           )}
         </div>
+        )}
 
         {/* Sales Team (Admin only) */}
         {isAdmin &&
           (() => {
-            const salesTeam = advisors.filter((adv) => adv.role !== "admin");
+            const salesTeam = advisors.filter((adv) => adv.role === "advisor");
             if (salesTeam.length === 0) return null;
             return (
               <div className="space-y-2">

@@ -55,7 +55,7 @@ export default function SettingsPage() {
   const [mName, setMName] = useState("");
   const [mEmail, setMEmail] = useState("");
   const [mPassword, setMPassword] = useState("");
-  const [mRole, setMRole] = useState<"admin" | "advisor">("advisor");
+  const [mRole, setMRole] = useState<"admin" | "advisor" | "ops">("advisor");
   const [mTitle, setMTitle] = useState("Sales Advisor");
   const [mLanguages, setMLanguages] = useState<string[]>([LANGUAGES[0]]);
   const [mServices, setMServices] = useState<ServiceKey[]>([
@@ -108,7 +108,7 @@ export default function SettingsPage() {
       const advs: AdvisorDTO[] = aJson.advisors ?? [];
       setAdvisors(advs);
       const salesOnly = advs.filter(
-        (a) => a.role !== "admin" && a.active !== false
+        (a) => a.role === "advisor" && a.active !== false
       );
       setRuleAdvisorId((prev) =>
         prev && salesOnly.some((a) => a.id === prev)
@@ -143,7 +143,13 @@ export default function SettingsPage() {
     setMName(member.name);
     setMEmail(member.email);
     setMPassword("");
-    setMRole(member.role === "admin" ? "admin" : "advisor");
+    setMRole(
+      member.role === "admin"
+        ? "admin"
+        : member.role === "ops"
+        ? "ops"
+        : "advisor"
+    );
     setMTitle(member.title);
     setMLanguages(member.languages.length > 0 ? member.languages : ["English"]);
     setMServices(
@@ -470,7 +476,11 @@ export default function SettingsPage() {
                         </div>
                       </th>
                       <td data-label="Role" className="py-3 px-3 font-medium">
-                        {member.role === "admin" ? "Admin" : "Sales Advisor"}
+                        {member.role === "admin"
+                          ? "Admin"
+                          : member.role === "ops"
+                          ? "Processing Team"
+                          : "Sales Advisor"}
                       </td>
                       <td
                         data-label="Languages"
@@ -567,7 +577,7 @@ export default function SettingsPage() {
                 ariaLabel="Routing rule advisor"
                 size="md"
                 options={advisors
-                  .filter((a) => a.role !== "admin" && a.active !== false)
+                  .filter((a) => a.role === "advisor" && a.active !== false)
                   .map((a) => ({
                     value: String(a.id),
                     label: a.name,
@@ -958,12 +968,25 @@ export default function SettingsPage() {
               <label className="mb-1 block text-[13px] font-medium">Role</label>
               <SelectDropdown
                 value={mRole}
-                onChange={(val) => setMRole(val as "admin" | "advisor")}
+                onChange={(val) => {
+                  const nextRole = val as "admin" | "advisor" | "ops";
+                  setMRole(nextRole);
+                  if (!editingMember) {
+                    setMTitle(
+                      nextRole === "admin"
+                        ? "Admin"
+                        : nextRole === "ops"
+                        ? "Processing Specialist"
+                        : "Sales Advisor"
+                    );
+                  }
+                }}
                 ariaLabel="Team member role"
                 size="lg"
                 fullWidth
                 options={[
                   { value: "advisor", label: "Sales Advisor" },
+                  { value: "ops", label: "Processing Team" },
                   { value: "admin", label: "Admin" },
                 ]}
               />

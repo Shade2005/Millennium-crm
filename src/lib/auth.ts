@@ -123,6 +123,22 @@ export async function requireAdmin(): Promise<
   return res;
 }
 
+export async function requireOpsOrAdmin(): Promise<
+  { advisor: PublicAdvisor; error?: never } | { advisor?: never; error: NextResponse }
+> {
+  const res = await requireAuth();
+  if (res.error) return res;
+  if (res.advisor.role !== "admin" && res.advisor.role !== "ops") {
+    return {
+      error: NextResponse.json(
+        { error: "Processing or Admin access required." },
+        { status: 403 }
+      ),
+    };
+  }
+  return res;
+}
+
 export async function revokeSession(rawToken: string): Promise<void> {
   const tokenHash = hashToken(rawToken);
   await db.delete(sessions).where(eq(sessions.tokenHash, tokenHash));

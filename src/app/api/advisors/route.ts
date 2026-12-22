@@ -20,7 +20,7 @@ const createAdvisorSchema = z.object({
   name: z.string().min(2),
   email: z.string().email(),
   password: z.string().min(6),
-  role: z.enum(["admin", "advisor"]).default("advisor"),
+  role: z.enum(["admin", "advisor", "ops"]).default("advisor"),
   title: z.string().min(1).default("Sales Advisor"),
   languages: z.array(z.string()).min(1).default(["English"]),
   services: z

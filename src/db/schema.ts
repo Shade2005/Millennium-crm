@@ -164,3 +164,112 @@ export const leadPaymentInstallments = pgTable("lead_payment_installments", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+// ---------------------------------------------------------------------------
+// Processing Team Workspace (Ops role + Admins)
+// ---------------------------------------------------------------------------
+
+export type ProcessingContactStatus =
+  | "NEW"
+  | "IN_PROGRESS"
+  | "DOCS_PENDING"
+  | "SUBMITTED"
+  | "APPROVED"
+  | "CLOSED";
+
+export type ProcessingContactSource = "MANUAL" | "EMAIL_SYNC" | "SALES_HANDOVER";
+
+export type ProcessingTaskStatus = "PENDING" | "COMPLETED";
+
+export type ProcessingActivityType =
+  | "NOTE"
+  | "EMAIL_SENT"
+  | "DOCUMENT"
+  | "TASK"
+  | "SYSTEM";
+
+export const processingContacts = pgTable("processing_contacts", {
+  id: serial("id").primaryKey(),
+  fullName: text("full_name").notNull(),
+  email: text("email").notNull().unique(),
+  phone: text("phone").notNull().default(""),
+  applicationType: text("application_type").notNull().default("OTHER"),
+  country: text("country").notNull().default(""),
+  status: text("status")
+    .$type<ProcessingContactStatus>()
+    .notNull()
+    .default("NEW"),
+  source: text("source")
+    .$type<ProcessingContactSource>()
+    .notNull()
+    .default("MANUAL"),
+  notes: text("notes").notNull().default(""),
+  lastEmailedAt: timestamp("last_emailed_at", { withTimezone: true }),
+  createdByAdvisorId: integer("created_by_advisor_id").references(() => advisors.id, {
+    onDelete: "set null",
+  }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const processingTasks = pgTable("processing_tasks", {
+  id: serial("id").primaryKey(),
+  contactId: integer("contact_id").references(() => processingContacts.id, {
+    onDelete: "set null",
+  }),
+  title: text("title").notNull(),
+  description: text("description").notNull().default(""),
+  deadlineAt: timestamp("deadline_at", { withTimezone: true }).notNull(),
+  status: text("status")
+    .$type<ProcessingTaskStatus>()
+    .notNull()
+    .default("PENDING"),
+  assignedToAdvisorId: integer("assigned_to_advisor_id").references(() => advisors.id, {
+    onDelete: "set null",
+  }),
+  notifyEmails: text("notify_emails").notNull().default(""),
+  reminderSentAt: timestamp("reminder_sent_at", { withTimezone: true }),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  createdByAdvisorId: integer("created_by_advisor_id").references(() => advisors.id, {
+    onDelete: "set null",
+  }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const processingDocuments = pgTable("processing_documents", {
+  id: serial("id").primaryKey(),
+  contactId: integer("contact_id")
+    .notNull()
+    .references(() => processingContacts.id, { onDelete: "cascade" }),
+  label: text("label").notNull(),
+  status: text("status").$type<DocumentStatus>().notNull().default("PENDING"),
+  expiryDate: text("expiry_date"),
+  fileName: text("file_name").notNull().default(""),
+  filePath: text("file_path").notNull().default(""),
+  fileSizeBytes: integer("file_size_bytes").notNull().default(0),
+  mimeType: text("mime_type").notNull().default(""),
+  uploadedByAdvisorId: integer("uploaded_by_advisor_id").references(() => advisors.id, {
+    onDelete: "set null",
+  }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const processingActivities = pgTable("processing_activities", {
+  id: serial("id").primaryKey(),
+  contactId: integer("contact_id")
+    .notNull()
+    .references(() => processingContacts.id, { onDelete: "cascade" }),
+  advisorId: integer("advisor_id").references(() => advisors.id, {
+    onDelete: "set null",
+  }),
+  type: text("type")
+    .$type<ProcessingActivityType>()
+    .notNull()
+    .default("NOTE"),
+  subject: text("subject").notNull().default(""),
+  body: text("body").notNull(),
+  messageId: text("message_id").unique(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});

@@ -9,11 +9,14 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.120.1",
     "bcryptjs": "^3.0.3",
     "drizzle-orm": "^0.45.4",
     "exceljs": "^4.4.0",
+    "imapflow": "^2.15.1",
     "lucide-react": "^1.87.0",
     "next": "16.5.0",
+    "nodemailer": "^10.6.10",
     "papaparse": "^5.7.1",
     "pg": "^8.23.1",
     "react": "19.3.1",
@@ -24,6 +27,7 @@
     "@tailwindcss/turbopack": "4.3.3",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^20",
+    "@types/nodemailer": "^8.0.2",
     "@types/papaparse": "^5.5.2",
     "@types/pg": "^8.23.1",
     "@types/react": "^19",

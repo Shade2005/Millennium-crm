@@ -27,7 +27,9 @@ export async function assignAdvisorForLead(
   ]);
 
   const presentAdvisorIds = new Set(
-    activeAdvisors.filter((a) => !awayIds.has(a.id)).map((a) => a.id)
+    activeAdvisors
+      .filter((a) => a.role === "advisor" && !awayIds.has(a.id))
+      .map((a) => a.id)
   );
   const rules = rawRules.filter((r) => presentAdvisorIds.has(r.advisorId));
 
