@@ -90,7 +90,7 @@ export default function ProcessingTasksPage() {
     let running = false;
 
     async function checkReminders() {
-      if (!active || running || document.hidden) return;
+      if (!active || running) return;
       running = true;
       try {
         const res = await fetch("/api/processing/mail", {
