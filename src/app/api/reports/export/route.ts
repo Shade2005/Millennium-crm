@@ -74,8 +74,7 @@ function estimateRowHeight(cells: string[], colWidths: number[]): number {
   for (let i = 0; i < cells.length; i++) {
     const text = cells[i] || "";
     if (!text) continue;
-    // Conservative chars-per-line estimate for Calibri/Arial 10.5pt with cell padding
-    const charsPerLine = Math.max(10, Math.floor((colWidths[i] || 20) * 0.92));
+    const charsPerLine = Math.max(10, Math.floor((colWidths[i] || 20) * 1.08));
     const paragraphs = text.split("\n");
     let lines = 0;
     for (const p of paragraphs) {
@@ -83,7 +82,7 @@ function estimateRowHeight(cells: string[], colWidths: number[]): number {
     }
     if (lines > maxLines) maxLines = lines;
   }
-  return Math.max(22, Math.min(260, maxLines * 15.5 + 10));
+  return Math.max(18, Math.min(180, maxLines * 14 + 6));
 }
 
 const THIN_BORDER: Partial<ExcelJS.Borders> = {
@@ -117,7 +116,7 @@ function populateWorksheet(
   ];
 
   const colWidths = headers.map((_, idx) =>
-    idx === 0 ? 15 : idx === 1 ? 28 : idx === 2 ? 20 : 48
+    idx === 0 ? 13 : idx === 1 ? 22 : idx === 2 ? 17 : 34
   );
 
   sheet.columns = headers.map((header, idx) => ({
@@ -125,6 +124,26 @@ function populateWorksheet(
     key: `col_${idx}`,
     width: colWidths[idx],
   }));
+
+  // Clean print / PDF layout: Landscape A4, fit ALL columns onto 1 page wide, repeat header row
+  sheet.pageSetup = {
+    orientation: "landscape",
+    paperSize: 9,
+    fitToPage: true,
+    fitToWidth: 1,
+    fitToHeight: 0,
+    horizontalCentered: true,
+    printTitlesRow: "1:1",
+    margins: {
+      left: 0.3,
+      right: 0.3,
+      top: 0.4,
+      bottom: 0.4,
+      header: 0.2,
+      footer: 0.2,
+    },
+  };
+  sheet.properties.defaultRowHeight = 18;
 
   // Clean bold header row with subtle dark tint & bottom border
   const headerRow = sheet.getRow(1);
