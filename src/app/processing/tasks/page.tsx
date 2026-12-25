@@ -342,7 +342,7 @@ export default function ProcessingTasksPage() {
           </div>
         ) : filteredTasks.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] py-14 text-center text-[13.5px] text-[var(--text-muted)]">
-            No processing tasks yet. Click <strong>New Task</strong> (e.g. &quot;Contact Hamza&quot;) to set a deadline with automatic email reminders.
+            No processing tasks yet. Click <strong>New Task</strong> (e.g. &quot;Contact Alex&quot;) to set a deadline with automatic email reminders.
           </div>
         ) : (
           <div className="space-y-5">
@@ -482,7 +482,7 @@ export default function ProcessingTasksPage() {
                   required
                   value={tTitle}
                   onChange={(e) => setTTitle(e.target.value)}
-                  placeholder='e.g. Contact Hamza'
+                  placeholder='e.g. Contact Alex'
                   className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-[13.5px]"
                 />
               </div>
