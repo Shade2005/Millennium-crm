@@ -132,7 +132,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     contacts: enriched,
     storage,
-    processingTeam: opsTeam.filter((a) => a.role === "ops" || a.role === "admin"),
+    processingTeam: opsTeam.filter((a) => a.role === "ops"),
   });
 }
 
