@@ -39,11 +39,12 @@ function formatDubaiShortDate(d: Date): string {
 }
 
 function sanitizeSheetName(raw: string, used: Set<string>): string {
-  const base = (raw || "Advisor")
-    .replace(/[:\\/?*[\]]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 31) || "Advisor";
+  const base =
+    (raw || "Advisor")
+      .replace(/[:\\/?*[\]]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 31) || "Advisor";
   if (!used.has(base.toLowerCase())) {
     used.add(base.toLowerCase());
     return base;
@@ -59,9 +60,140 @@ function sanitizeSheetName(raw: string, used: Set<string>): string {
   return base;
 }
 
-function csvCell(val: unknown): string {
-  const str = String(val ?? "").replace(/\r?\n/g, " ");
-  return `"${str.replace(/"/g, '""')}"`;
+function cleanExcelText(val: unknown): string {
+  return String(val ?? "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function estimateRowHeight(cells: string[], colWidths: number[]): number {
+  let maxLines = 1;
+  for (let i = 0; i < cells.length; i++) {
+    const text = cells[i] || "";
+    if (!text) continue;
+    // Conservative chars-per-line estimate for Calibri/Arial 10.5pt with cell padding
+    const charsPerLine = Math.max(10, Math.floor((colWidths[i] || 20) * 0.92));
+    const paragraphs = text.split("\n");
+    let lines = 0;
+    for (const p of paragraphs) {
+      lines += Math.max(1, Math.ceil(p.length / charsPerLine));
+    }
+    if (lines > maxLines) maxLines = lines;
+  }
+  return Math.max(22, Math.min(260, maxLines * 15.5 + 10));
+}
+
+const THIN_BORDER: Partial<ExcelJS.Borders> = {
+  top: { style: "thin", color: { argb: "FFE5E7EB" } },
+  left: { style: "thin", color: { argb: "FFE5E7EB" } },
+  bottom: { style: "thin", color: { argb: "FFE5E7EB" } },
+  right: { style: "thin", color: { argb: "FFE5E7EB" } },
+};
+
+function populateWorksheet(
+  sheet: ExcelJS.Worksheet,
+  rows: {
+    id: number;
+    fullName: string;
+    phone: string;
+    createdAt: Date;
+  }[],
+  remarksByLead: Map<number, { body: string; createdAt: Date }[]>
+) {
+  let maxRemarks = 1;
+  for (const lead of rows) {
+    const len = remarksByLead.get(lead.id)?.length ?? 0;
+    if (len > maxRemarks) maxRemarks = len;
+  }
+
+  const headers = [
+    "Date",
+    "Lead Name",
+    "Phone Number",
+    ...Array.from({ length: maxRemarks }, (_, idx) => `Remark ${idx + 1}`),
+  ];
+
+  const colWidths = headers.map((_, idx) =>
+    idx === 0 ? 15 : idx === 1 ? 28 : idx === 2 ? 20 : 48
+  );
+
+  sheet.columns = headers.map((header, idx) => ({
+    header,
+    key: `col_${idx}`,
+    width: colWidths[idx],
+  }));
+
+  // Clean bold header row with subtle dark tint & bottom border
+  const headerRow = sheet.getRow(1);
+  headerRow.height = 28;
+  headerRow.eachCell((cell) => {
+    cell.font = { bold: true, size: 10.5, name: "Calibri", color: { argb: "FFFFFFFF" } };
+    cell.fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: "FF181817" },
+    };
+    cell.alignment = { vertical: "middle", horizontal: "left", wrapText: false };
+    cell.border = {
+      top: { style: "thin", color: { argb: "FF181817" } },
+      left: { style: "thin", color: { argb: "FF3F3F46" } },
+      bottom: { style: "medium", color: { argb: "FF181817" } },
+      right: { style: "thin", color: { argb: "FF3F3F46" } },
+    };
+  });
+
+  // Enable Excel AutoFilter across header columns
+  sheet.autoFilter = {
+    from: { row: 1, column: 1 },
+    to: { row: Math.max(1, rows.length + 1), column: headers.length },
+  };
+
+  // Populate data rows with clean borders, zebra striping, text-formatted phones, and proper height
+  rows.forEach((lead, rowIdx) => {
+    const leadRemarks = remarksByLead.get(lead.id) ?? [];
+    const remarkCells = Array.from({ length: maxRemarks }, (_, idx) => {
+      const r = leadRemarks[idx];
+      if (!r) return "";
+      const body = cleanExcelText(r.body);
+      return `[${formatDubaiShortDate(r.createdAt)}] ${body}`;
+    });
+
+    const values = [
+      formatDubaiDate(lead.createdAt),
+      cleanExcelText(lead.fullName),
+      cleanExcelText(lead.phone),
+      ...remarkCells,
+    ];
+
+    const addedRow = sheet.addRow(values);
+    addedRow.height = estimateRowHeight(values, colWidths);
+
+    const isAlt = rowIdx % 2 === 1;
+    const bgArgb = isAlt ? "FFF9FAFB" : "FFFFFFFF";
+
+    for (let c = 1; c <= headers.length; c++) {
+      const cell = addedRow.getCell(c);
+      cell.font = { size: 10.5, name: "Calibri", color: { argb: "FF181817" } };
+      cell.fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: bgArgb },
+      };
+      cell.border = THIN_BORDER;
+      cell.alignment = {
+        vertical: "top",
+        horizontal: "left",
+        wrapText: c !== 1 && c !== 3,
+      };
+      // Force Phone Number column as plain text so Excel never converts to scientific notation or formula
+      if (c === 3) {
+        cell.numFmt = "@";
+      }
+    }
+  });
 }
 
 export async function GET(req: NextRequest) {
@@ -105,10 +237,6 @@ export async function GET(req: NextRequest) {
 
   const hasDateRange = rangeStartMs !== null || rangeEndMs !== null;
 
-  // 1. Leads created in the selected date range
-  // When a specific date range is selected (e.g. Today / Yesterday / 7D), exclude bulk-imported
-  // historical sheet uploads from being pulled just because their upload timestamp fell on that day;
-  // they WILL still be included below if an advisor logged a real live CRM remark on them in range.
   const createdConditions = [eq(leads.approvalStatus, "APPROVED")];
   if (hasDateRange) {
     createdConditions.push(
@@ -130,7 +258,6 @@ export async function GET(req: NextRequest) {
     createdConditions.push(lte(leads.createdAt, new Date(rangeEndMs)));
   }
 
-  // 2. Real CRM activities logged in the selected date range (scoped in SQL by advisor & service!)
   const actRangeConditions = [
     eq(leads.approvalStatus, "APPROVED"),
     ne(activities.type, "STAGE_CHANGE"),
@@ -191,7 +318,6 @@ export async function GET(req: NextRequest) {
   const advisorMap = new Map(allAdvisors.map((a) => [a.id, a.name]));
   const leadMap = new Map(createdLeads.map((l) => [l.id, l]));
 
-  // Include any lead (including imported sheet leads) where an advisor logged a real live remark in range
   for (const act of rangeActivities) {
     const parentLead = act.lead;
     if (hasDateRange && isImportedSheetRemark(act, parentLead)) {
@@ -218,12 +344,11 @@ export async function GET(req: NextRequest) {
     (a, b) => b.createdAt.getTime() - a.createdAt.getTime()
   );
 
-  // 3. Fetch ALL human remarks for the exported leads (chronological: oldest = Remark 1, next = Remark 2, ...)
+  // Fetch ALL human remarks for the exported leads (chronological: oldest = Remark 1, ...)
   const remarksByLead = new Map<number, { body: string; createdAt: Date }[]>();
   const exportLeadIds = exportLeads.map((l) => l.id);
 
   if (exportLeadIds.length > 0) {
-    // Batch in chunks of 500 to keep IN clauses lean
     for (let i = 0; i < exportLeadIds.length; i += 500) {
       const chunk = exportLeadIds.slice(i, i + 500);
       const rows = await db
@@ -267,7 +392,13 @@ export async function GET(req: NextRequest) {
         : `${fromParam}-to-${toParam}`
       : fromParam || "all-time";
 
-  // Admin "Overall Team" export -> Multi-tab Excel workbook (.xlsx), one tab per team member
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "Millennium Advisory CRM";
+  workbook.created = new Date();
+
+  let filename: string;
+
+  // Admin "Overall Team" export -> Multi-tab Excel workbook, one tab per sales advisor (excludes ops!)
   if (isAdmin && advisorIdNum === null) {
     const leadsByAdvisorId = new Map<number | null, typeof exportLeads>();
     for (const lead of exportLeads) {
@@ -278,7 +409,7 @@ export async function GET(req: NextRequest) {
     }
 
     const salesTeam = allAdvisors
-      .filter((a) => a.role !== "admin" && a.active)
+      .filter((a) => a.role === "advisor" && a.active)
       .sort((a, b) => {
         const diff =
           (leadsByAdvisorId.get(b.id)?.length ?? 0) -
@@ -294,7 +425,6 @@ export async function GET(req: NextRequest) {
       })
     );
 
-    // Include any other advisor (e.g. inactive/admin) who has leads in this export
     for (const [advId, rows] of leadsByAdvisorId.entries()) {
       if (advId === null || rows.length === 0) continue;
       if (!salesTeam.some((a) => a.id === advId)) {
@@ -307,124 +437,36 @@ export async function GET(req: NextRequest) {
       tabs.push({ name: "Unassigned", rows: unassignedRows });
     }
 
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = "Millennium Advisory CRM";
-    workbook.created = new Date();
-
     const usedNames = new Set<string>();
     for (const tab of tabs) {
       const sheet = workbook.addWorksheet(sanitizeSheetName(tab.name, usedNames), {
         views: [{ state: "frozen", ySplit: 1 }],
       });
-
-      let tabMaxRemarks = 1;
-      for (const lead of tab.rows) {
-        const len = remarksByLead.get(lead.id)?.length ?? 0;
-        if (len > tabMaxRemarks) tabMaxRemarks = len;
-      }
-
-      const headers = [
-        "Date",
-        "Lead Name",
-        "Phone Number",
-        ...Array.from({ length: tabMaxRemarks }, (_, idx) => `Remark ${idx + 1}`),
-      ];
-
-      sheet.columns = headers.map((header, idx) => ({
-        header,
-        key: `col_${idx}`,
-        width: idx === 0 ? 15 : idx === 1 ? 26 : idx === 2 ? 19 : 48,
-      }));
-
-      const headerRow = sheet.getRow(1);
-      headerRow.font = { bold: true, size: 11, color: { argb: "FF181817" } };
-      headerRow.fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: "FFF3F4F6" },
-      };
-      headerRow.alignment = { vertical: "middle" };
-      headerRow.height = 24;
-
-      for (const lead of tab.rows) {
-        const leadRemarks = remarksByLead.get(lead.id) ?? [];
-        const remarkCells = Array.from({ length: tabMaxRemarks }, (_, idx) => {
-          const r = leadRemarks[idx];
-          if (!r) return "";
-          return `[${formatDubaiShortDate(r.createdAt)}] ${r.body}`;
-        });
-        const addedRow = sheet.addRow([
-          formatDubaiDate(lead.createdAt),
-          lead.fullName,
-          lead.phone,
-          ...remarkCells,
-        ]);
-        addedRow.alignment = { vertical: "top", wrapText: true };
-      }
+      populateWorksheet(sheet, tab.rows, remarksByLead);
     }
 
-    const buffer = await workbook.xlsx.writeBuffer();
-    const filename = `millennium-report-team-${dateSlug}.xlsx`;
-
-    return new NextResponse(Buffer.from(buffer), {
-      status: 200,
-      headers: {
-        "Content-Type":
-          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "Content-Disposition": `attachment; filename="${filename}"`,
-        "Cache-Control": "no-store",
-      },
+    filename = `millennium-report-team-${dateSlug}.xlsx`;
+  } else {
+    // Individual advisor export -> Styled single-sheet Excel (.xlsx) so columns, phones & remarks stay crisp
+    const advisorName =
+      advisorIdNum !== null ? advisorMap.get(advisorIdNum) || "Advisor" : "Team";
+    const usedNames = new Set<string>();
+    const sheet = workbook.addWorksheet(sanitizeSheetName(advisorName, usedNames), {
+      views: [{ state: "frozen", ySplit: 1 }],
     });
+    populateWorksheet(sheet, exportLeads, remarksByLead);
+
+    const scopeSlug = advisorName.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    filename = `millennium-report-${scopeSlug}-${dateSlug}.xlsx`;
   }
 
-  // Individual advisor export -> Clean single-sheet CSV
-  let maxRemarks = 1;
-  for (const list of remarksByLead.values()) {
-    if (list.length > maxRemarks) maxRemarks = list.length;
-  }
+  const buffer = await workbook.xlsx.writeBuffer();
 
-  const headers: string[] = [
-    "Date",
-    "Lead Name",
-    "Phone Number",
-    ...Array.from({ length: maxRemarks }, (_, idx) => `Remark ${idx + 1}`),
-  ];
-
-  const csvLines: string[] = [headers.map(csvCell).join(",")];
-
-  for (const lead of exportLeads) {
-    const leadRemarks = remarksByLead.get(lead.id) ?? [];
-    const remarkCells = Array.from({ length: maxRemarks }, (_, idx) => {
-      const r = leadRemarks[idx];
-      if (!r) return "";
-      return `[${formatDubaiShortDate(r.createdAt)}] ${r.body}`;
-    });
-
-    const row: unknown[] = [
-      formatDubaiDate(lead.createdAt),
-      lead.fullName,
-      lead.phone,
-      ...remarkCells,
-    ];
-
-    csvLines.push(row.map(csvCell).join(","));
-  }
-
-  const scopeSlug =
-    advisorIdNum !== null
-      ? (advisorMap.get(advisorIdNum) || "advisor")
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-      : "team";
-  const filename = `millennium-report-${scopeSlug}-${dateSlug}.csv`;
-
-  // UTF-8 BOM so Excel opens cleanly with symbols and names intact
-  const csvContent = `\uFEFF${csvLines.join("\r\n")}`;
-
-  return new NextResponse(csvContent, {
+  return new NextResponse(Buffer.from(buffer), {
     status: 200,
     headers: {
-      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Type":
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       "Content-Disposition": `attachment; filename="${filename}"`,
       "Cache-Control": "no-store",
     },

@@ -399,7 +399,7 @@ export default function ReportsPage() {
       const cd = res.headers.get("Content-Disposition") || "";
       const match = cd.match(/filename="([^"]+)"/);
       const filename =
-        match?.[1] || `millennium-report-${fromDate || "all"}-to-${toDate || "now"}.csv`;
+        match?.[1] || `millennium-report-${fromDate || "all"}-to-${toDate || "now"}.xlsx`;
 
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -455,11 +455,7 @@ export default function ReportsPage() {
           >
             <Download className="h-4 w-4" strokeWidth={1.6} />
             <span>
-              {exportingCsv
-                ? "Exporting..."
-                : isAdmin && advisorFilter === "ALL"
-                ? "Download Excel"
-                : "Download CSV"}
+              {exportingCsv ? "Exporting..." : "Download Excel"}
             </span>
           </button>
         </div>
