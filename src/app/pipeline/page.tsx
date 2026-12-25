@@ -935,16 +935,35 @@ function PipelineContent() {
             <PipelineTelemetrySkeleton />
           ) : (() => {
             const activeInView = filteredLeads.filter((l) => l.stage !== "Lost");
-            const intakeInView = activeInView.filter((l) => l.stage === "New Lead").length;
-            const reviewInView = activeInView.filter(
+            const useServerStageCounts =
+              Boolean(pipelineSummary?.stageCounts) &&
+              quickFilter !== "HANDOVER" &&
+              quickFilter !== "MISSING_DOCS";
+
+            let activeCasesCount = activeInView.length;
+            let intakeInView = activeInView.filter((l) => l.stage === "New Lead").length;
+            let reviewInView = activeInView.filter(
               (l) =>
                 l.stage === "Qualified / Assessment" ||
                 l.stage === "Docs & Application" ||
                 l.stage === "Processing / Filed"
             ).length;
+
+            if (useServerStageCounts && pipelineSummary?.stageCounts) {
+              const sc = pipelineSummary.stageCounts;
+              const serverTotal = Object.values(sc).reduce((sum, n) => sum + n, 0);
+              const serverLost = sc["Lost"] ?? 0;
+              activeCasesCount = Math.max(0, serverTotal - serverLost);
+              intakeInView = sc["New Lead"] ?? 0;
+              reviewInView =
+                (sc["Qualified / Assessment"] ?? 0) +
+                (sc["Docs & Application"] ?? 0) +
+                (sc["Processing / Filed"] ?? 0);
+            }
+
             const activeWorkInView = Math.max(
               0,
-              activeInView.length - intakeInView - reviewInView
+              activeCasesCount - intakeInView - reviewInView
             );
             const pendingInView = activeInView.reduce(
               (sum, l) => sum + (l.dealValueAed || 0),
@@ -962,7 +981,7 @@ function PipelineContent() {
                 slaCompliancePct={slaCompliancePct}
                 slaOnTimeCount={slaOnTime}
                 slaTotalCount={slaMeasured}
-                activeCasesCount={filteredLeads.length}
+                activeCasesCount={activeCasesCount}
                 activeWorkCount={activeWorkInView}
                 intakeCount={intakeInView}
                 reviewCount={reviewInView}
