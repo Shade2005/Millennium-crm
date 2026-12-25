@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSessionAdvisor } from "@/lib/auth";
 import {
   processDueTaskReminders,
-  syncSentMailContacts,
+  syncAllProcessingMailboxes,
 } from "@/lib/processing-mail";
 
 async function runCron(req: NextRequest) {
@@ -24,7 +24,7 @@ async function runCron(req: NextRequest) {
 
   const [reminders, mailSync] = await Promise.all([
     processDueTaskReminders(),
-    syncSentMailContacts(),
+    syncAllProcessingMailboxes(),
   ]);
 
   return NextResponse.json({

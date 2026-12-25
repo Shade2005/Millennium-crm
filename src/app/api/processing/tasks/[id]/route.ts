@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { processingActivities, processingTasks } from "@/db/schema";
+import { processingActivities, processingContacts, processingTasks } from "@/db/schema";
 import { requireOpsOrAdmin } from "@/lib/auth";
 
 const patchTaskSchema = z.object({
@@ -34,6 +34,24 @@ export async function PATCH(
     .limit(1);
   if (!existing) {
     return NextResponse.json({ error: "Task not found" }, { status: 404 });
+  }
+  if (auth.advisor.role === "ops") {
+    let ownsContact = false;
+    if (existing.contactId) {
+      const [c] = await db
+        .select({ ownerAdvisorId: processingContacts.ownerAdvisorId })
+        .from(processingContacts)
+        .where(eq(processingContacts.id, existing.contactId))
+        .limit(1);
+      ownsContact = c?.ownerAdvisorId === auth.advisor.id;
+    }
+    if (
+      !ownsContact &&
+      existing.assignedToAdvisorId !== auth.advisor.id &&
+      existing.createdByAdvisorId !== auth.advisor.id
+    ) {
+      return NextResponse.json({ error: "Access denied" }, { status: 403 });
+    }
   }
 
   const body = await req.json();
@@ -102,6 +120,33 @@ export async function DELETE(
   const taskId = Number(id);
   if (!taskId) {
     return NextResponse.json({ error: "Invalid task id" }, { status: 400 });
+  }
+
+  const [existing] = await db
+    .select()
+    .from(processingTasks)
+    .where(eq(processingTasks.id, taskId))
+    .limit(1);
+  if (!existing) {
+    return NextResponse.json({ error: "Task not found" }, { status: 404 });
+  }
+  if (auth.advisor.role === "ops") {
+    let ownsContact = false;
+    if (existing.contactId) {
+      const [c] = await db
+        .select({ ownerAdvisorId: processingContacts.ownerAdvisorId })
+        .from(processingContacts)
+        .where(eq(processingContacts.id, existing.contactId))
+        .limit(1);
+      ownsContact = c?.ownerAdvisorId === auth.advisor.id;
+    }
+    if (
+      !ownsContact &&
+      existing.assignedToAdvisorId !== auth.advisor.id &&
+      existing.createdByAdvisorId !== auth.advisor.id
+    ) {
+      return NextResponse.json({ error: "Access denied" }, { status: 403 });
+    }
   }
 
   await db.delete(processingTasks).where(eq(processingTasks.id, taskId));

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import {
@@ -24,6 +24,32 @@ export async function GET(req: NextRequest) {
   if (auth.error) return auth.error;
 
   const statusFilter = (req.nextUrl.searchParams.get("status") || "ALL").trim();
+  const ownerParam = req.nextUrl.searchParams.get("ownerAdvisorId");
+
+  const conditions = [];
+  if (statusFilter === "PENDING" || statusFilter === "COMPLETED") {
+    conditions.push(eq(processingTasks.status, statusFilter));
+  }
+  if (auth.advisor.role === "ops") {
+    conditions.push(
+      or(
+        eq(processingContacts.ownerAdvisorId, auth.advisor.id),
+        eq(processingTasks.assignedToAdvisorId, auth.advisor.id),
+        eq(processingTasks.createdByAdvisorId, auth.advisor.id)
+      )!
+    );
+  } else if (ownerParam && ownerParam !== "ALL") {
+    const ownerId = Number(ownerParam);
+    if (Number.isInteger(ownerId) && ownerId > 0) {
+      conditions.push(
+        or(
+          eq(processingContacts.ownerAdvisorId, ownerId),
+          eq(processingTasks.assignedToAdvisorId, ownerId),
+          eq(processingTasks.createdByAdvisorId, ownerId)
+        )!
+      );
+    }
+  }
 
   const rows = await db
     .select({
@@ -49,11 +75,7 @@ export async function GET(req: NextRequest) {
       eq(processingTasks.contactId, processingContacts.id)
     )
     .leftJoin(advisors, eq(processingTasks.assignedToAdvisorId, advisors.id))
-    .where(
-      statusFilter === "PENDING" || statusFilter === "COMPLETED"
-        ? eq(processingTasks.status, statusFilter)
-        : undefined
-    )
+    .where(conditions.length > 0 ? and(...conditions) : undefined)
     .orderBy(asc(processingTasks.status), asc(processingTasks.deadlineAt))
     .limit(300);
 
@@ -78,6 +100,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid deadline date." }, { status: 400 });
   }
 
+  if (parsed.data.contactId && auth.advisor.role === "ops") {
+    const [contact] = await db
+      .select({ ownerAdvisorId: processingContacts.ownerAdvisorId })
+      .from(processingContacts)
+      .where(eq(processingContacts.id, parsed.data.contactId))
+      .limit(1);
+    if (!contact || contact.ownerAdvisorId !== auth.advisor.id) {
+      return NextResponse.json({ error: "Access denied" }, { status: 403 });
+    }
+  }
+
   const [created] = await db
     .insert(processingTasks)
     .values({
@@ -85,7 +118,9 @@ export async function POST(req: NextRequest) {
       description: parsed.data.description,
       deadlineAt: deadlineDate,
       contactId: parsed.data.contactId ?? null,
-      assignedToAdvisorId: parsed.data.assignedToAdvisorId ?? null,
+      assignedToAdvisorId:
+        parsed.data.assignedToAdvisorId ??
+        (auth.advisor.role === "ops" ? auth.advisor.id : null),
       notifyEmails: parsed.data.notifyEmails.trim(),
       status: "PENDING",
       createdByAdvisorId: auth.advisor.id,

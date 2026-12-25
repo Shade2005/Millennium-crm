@@ -47,6 +47,9 @@ export async function GET(
   if (!contact) {
     return NextResponse.json({ error: "Contact not found" }, { status: 404 });
   }
+  if (auth.advisor.role === "ops" && contact.ownerAdvisorId !== auth.advisor.id) {
+    return NextResponse.json({ error: "Access denied" }, { status: 403 });
+  }
 
   const [documents, tasks, timeline] = await Promise.all([
     db
@@ -141,6 +144,9 @@ export async function PATCH(
   if (!existing) {
     return NextResponse.json({ error: "Contact not found" }, { status: 404 });
   }
+  if (auth.advisor.role === "ops" && existing.ownerAdvisorId !== auth.advisor.id) {
+    return NextResponse.json({ error: "Access denied" }, { status: 403 });
+  }
 
   const data = parsed.data;
   if (data.addNote) {
@@ -197,6 +203,19 @@ export async function DELETE(
   const contactId = Number(id);
   if (!contactId) {
     return NextResponse.json({ error: "Invalid contact id" }, { status: 400 });
+  }
+
+  // Verify ownership for ops users before deleting
+  const [existing] = await db
+    .select({ ownerAdvisorId: processingContacts.ownerAdvisorId })
+    .from(processingContacts)
+    .where(eq(processingContacts.id, contactId))
+    .limit(1);
+  if (!existing) {
+    return NextResponse.json({ error: "Contact not found" }, { status: 404 });
+  }
+  if (auth.advisor.role === "ops" && existing.ownerAdvisorId !== auth.advisor.id) {
+    return NextResponse.json({ error: "Access denied" }, { status: 403 });
   }
 
   // Delete any uploaded files from Supabase Storage before deleting contact

@@ -33,8 +33,17 @@ export async function GET(req: NextRequest) {
   const search = (sp.get("search") || "").trim();
   const statusFilter = (sp.get("status") || "ALL").trim();
   const sourceFilter = (sp.get("source") || "ALL").trim();
+  const ownerParam = sp.get("ownerAdvisorId");
 
   const conditions = [];
+  if (auth.advisor.role === "ops") {
+    conditions.push(eq(processingContacts.ownerAdvisorId, auth.advisor.id));
+  } else if (ownerParam && ownerParam !== "ALL") {
+    const ownerId = Number(ownerParam);
+    if (Number.isInteger(ownerId) && ownerId > 0) {
+      conditions.push(eq(processingContacts.ownerAdvisorId, ownerId));
+    }
+  }
   if (statusFilter !== "ALL") {
     conditions.push(eq(processingContacts.status, statusFilter as never));
   }
@@ -141,10 +150,16 @@ export async function POST(req: NextRequest) {
   }
 
   const normalizedEmail = parsed.data.email.toLowerCase();
+  const ownerAdvisorId = auth.advisor.id;
   const [existing] = await db
     .select({ id: processingContacts.id, fullName: processingContacts.fullName })
     .from(processingContacts)
-    .where(eq(processingContacts.email, normalizedEmail))
+    .where(
+      and(
+        eq(processingContacts.email, normalizedEmail),
+        eq(processingContacts.ownerAdvisorId, ownerAdvisorId)
+      )
+    )
     .limit(1);
 
   if (existing) {
@@ -157,6 +172,7 @@ export async function POST(req: NextRequest) {
   const [created] = await db
     .insert(processingContacts)
     .values({
+      ownerAdvisorId,
       fullName: parsed.data.fullName,
       email: normalizedEmail,
       phone: parsed.data.phone,

@@ -1,15 +1,27 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, RefreshCw, Send } from "lucide-react";
+import { RefreshCw, Send } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useToast } from "@/components/ToastProvider";
 
+interface MailboxOption {
+  advisorId: number;
+  name: string;
+  loginEmail: string;
+  mailEmail: string;
+  configured: boolean;
+  lastSyncedAt: string | null;
+}
+
 interface MailStatus {
+  ownerAdvisorId: number;
+  isAdmin: boolean;
   email: string;
   configured: boolean;
   lastSyncedAt: string | null;
   lastSyncSummary: string;
+  mailboxes: MailboxOption[];
 }
 
 function formatDubaiDateTime(iso: string | null): string {
@@ -28,31 +40,43 @@ function formatDubaiDateTime(iso: string | null): string {
 export default function ProcessingEmailSyncPage() {
   const { toast } = useToast();
 
+  const [selectedOwnerId, setSelectedOwnerId] = useState<number | null>(null);
   const [mailStatus, setMailStatus] = useState<MailStatus>({
-    email: "processofficer@millenniumadvisoryservices.com",
+    ownerAdvisorId: 0,
+    isAdmin: false,
+    email: "",
     configured: false,
     lastSyncedAt: null,
     lastSyncSummary: "",
+    mailboxes: [],
   });
-  const [gmailEmail, setGmailEmail] = useState("processofficer@millenniumadvisoryservices.com");
+  const [gmailEmail, setGmailEmail] = useState("");
   const [gmailAppPassword, setGmailAppPassword] = useState("");
   const [testRecipient, setTestRecipient] = useState("");
   const [syncingMail, setSyncingMail] = useState(false);
   const [savingMail, setSavingMail] = useState(false);
   const [sendingTest, setSendingTest] = useState(false);
 
-  const loadMailStatus = useCallback(async () => {
-    const res = await fetch("/api/processing/mail");
+  const loadMailStatus = useCallback(async (ownerId?: number | null) => {
+    const qs = ownerId && ownerId > 0 ? `?ownerAdvisorId=${ownerId}` : "";
+    const res = await fetch(`/api/processing/mail${qs}`);
     if (res.ok) {
-      const mJson = await res.json();
+      const mJson: MailStatus = await res.json();
       setMailStatus(mJson);
-      setGmailEmail(mJson.email || "processofficer@millenniumadvisoryservices.com");
+      setSelectedOwnerId(mJson.ownerAdvisorId || null);
+      setGmailEmail(mJson.email || "");
     }
   }, []);
 
   useEffect(() => {
     loadMailStatus();
   }, [loadMailStatus]);
+
+  async function handleSelectMailbox(nextOwnerId: number) {
+    setSelectedOwnerId(nextOwnerId);
+    setGmailAppPassword("");
+    await loadMailStatus(nextOwnerId);
+  }
 
   async function handleSaveMailConfig(e: React.FormEvent) {
     e.preventDefault();
@@ -63,6 +87,7 @@ export default function ProcessingEmailSyncPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "save_config",
+          ownerAdvisorId: selectedOwnerId,
           email: gmailEmail,
           appPassword: gmailAppPassword || undefined,
         }),
@@ -74,7 +99,7 @@ export default function ProcessingEmailSyncPage() {
       }
       setGmailAppPassword("");
       toast({ message: "Google Workspace Gmail settings saved", tone: "success" });
-      await loadMailStatus();
+      await loadMailStatus(selectedOwnerId);
     } finally {
       setSavingMail(false);
     }
@@ -87,7 +112,10 @@ export default function ProcessingEmailSyncPage() {
       const res = await fetch("/api/processing/mail", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "sync_sent" }),
+        body: JSON.stringify({
+          action: "sync_sent",
+          ownerAdvisorId: selectedOwnerId,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -101,7 +129,7 @@ export default function ProcessingEmailSyncPage() {
             : `Sent Mail synced (${data.scannedMessages} message(s) checked — up to date)`,
         tone: "success",
       });
-      await loadMailStatus();
+      await loadMailStatus(selectedOwnerId);
     } finally {
       setSyncingMail(false);
     }
@@ -113,7 +141,11 @@ export default function ProcessingEmailSyncPage() {
       const res = await fetch("/api/processing/mail", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "send_test", to: testRecipient }),
+        body: JSON.stringify({
+          action: "send_test",
+          ownerAdvisorId: selectedOwnerId,
+          to: testRecipient,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -126,6 +158,10 @@ export default function ProcessingEmailSyncPage() {
     }
   }
 
+  const activeMailbox = mailStatus.mailboxes.find(
+    (m) => m.advisorId === selectedOwnerId
+  );
+
   return (
     <AppShell requireOpsOrAdminPage>
       <div className="mx-auto w-full max-w-[1400px] space-y-6 px-6 py-7">
@@ -136,30 +172,52 @@ export default function ProcessingEmailSyncPage() {
               Email Sync & Alerts
             </h1>
             <p className="text-[13px] text-[var(--text-muted)]">
-              Connect Google Workspace Gmail to auto-add contacts from Sent Mail and email task deadline reminders
+              Each Processing Team login connects to its own Google Workspace mailbox and syncs only its own Sent Mail contacts.
             </p>
           </div>
           {mailStatus.configured && (
             <div className="text-[12.5px] text-[var(--text-muted)]">
-              Last synced: <strong className="text-[var(--text-primary)]">{formatDubaiDateTime(mailStatus.lastSyncedAt)}</strong>
+              Last synced:{" "}
+              <strong className="text-[var(--text-primary)]">
+                {formatDubaiDateTime(mailStatus.lastSyncedAt)}
+              </strong>
             </div>
           )}
         </div>
 
-        {/* Warning Banner */}
-        <div
-          role="alert"
-          className="flex items-start gap-3 rounded-2xl border border-red-300 bg-red-50 px-4 py-3.5 text-[13px] text-red-900"
-        >
-          <AlertTriangle
-            className="mt-0.5 h-4 w-4 shrink-0 text-red-600"
-            strokeWidth={1.8}
-          />
-          <div>
-            <strong className="font-semibold">Do not change these details.</strong>{" "}
-            Modifying the Gmail address, App Password, or sync settings below can break automatic Sent Mail contact syncing and task deadline reminder emails for the entire processing team.
+        {/* Admin Mailbox Switcher */}
+        {mailStatus.isAdmin && mailStatus.mailboxes.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-band)] p-3">
+            <span className="px-2 text-[12px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+              Mailbox
+            </span>
+            {mailStatus.mailboxes.map((mb) => {
+              const active = mb.advisorId === selectedOwnerId;
+              return (
+                <button
+                  key={mb.advisorId}
+                  type="button"
+                  onClick={() => handleSelectMailbox(mb.advisorId)}
+                  className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-[12.5px] font-medium transition ${
+                    active
+                      ? "border-[var(--brand-blue)] bg-white text-[var(--text-primary)] shadow-sm"
+                      : "border-transparent bg-transparent text-[var(--text-secondary)] hover:bg-white/70"
+                  }`}
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      mb.configured ? "bg-emerald-500" : "bg-amber-400"
+                    }`}
+                  />
+                  <span>{mb.name}</span>
+                  <span className="text-[11.5px] text-[var(--text-muted)]">
+                    ({mb.loginEmail})
+                  </span>
+                </button>
+              );
+            })}
           </div>
-        </div>
+        )}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <form
@@ -169,10 +227,12 @@ export default function ProcessingEmailSyncPage() {
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="text-[16px] font-semibold">
-                  Google Workspace Gmail Connection
+                  {activeMailbox
+                    ? `${activeMailbox.name}'s Gmail Connection`
+                    : "Your Google Workspace Gmail Connection"}
                 </h2>
                 <p className="mt-0.5 text-[12.5px] text-[var(--text-muted)]">
-                  Powers both automatic Sent Mail contact creation and task deadline reminder emails.
+                  Contacts synced from this mailbox are isolated to this login only (Admins can view all).
                 </p>
               </div>
               <span
@@ -195,6 +255,7 @@ export default function ProcessingEmailSyncPage() {
                 required
                 value={gmailEmail}
                 onChange={(e) => setGmailEmail(e.target.value)}
+                placeholder="e.g. processing@millenniumadvisoryservices.com"
                 className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-[13.5px] outline-none focus:border-[var(--brand-blue)]"
               />
             </div>
@@ -215,7 +276,8 @@ export default function ProcessingEmailSyncPage() {
                 className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-[13.5px] outline-none focus:border-[var(--brand-blue)]"
               />
               <p className="mt-1 text-[11.5px] text-[var(--text-muted)]">
-                In Google Account → Security → 2-Step Verification → App Passwords, create one named &quot;Millennium CRM&quot; while signed into <strong>{gmailEmail}</strong>.
+                In Google Account → Security → 2-Step Verification → App Passwords, create one named &quot;Millennium CRM&quot; while signed into{" "}
+                <strong>{gmailEmail || "this mailbox"}</strong>.
               </p>
             </div>
 
@@ -233,7 +295,9 @@ export default function ProcessingEmailSyncPage() {
                 onClick={handleSyncSentMail}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] px-3.5 py-2 text-[13px] font-medium hover:bg-[var(--bg-subtle)] disabled:opacity-40"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${syncingMail ? "animate-spin" : ""}`} />
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${syncingMail ? "animate-spin" : ""}`}
+                />
                 Sync Sent Mail Now
               </button>
             </div>
@@ -249,7 +313,8 @@ export default function ProcessingEmailSyncPage() {
             <div className="space-y-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-6">
               <h3 className="text-[15px] font-semibold">Send Test Reminder Email</h3>
               <p className="text-[12.5px] text-[var(--text-muted)]">
-                Verify that task deadline notifications send cleanly from {mailStatus.email}.
+                Verify that task deadline notifications send cleanly from{" "}
+                {mailStatus.email || "this mailbox"}.
               </p>
               <div className="flex gap-2">
                 <input
@@ -276,16 +341,16 @@ export default function ProcessingEmailSyncPage() {
                 Automatic Sync & Deadline Alerts ($0/mo)
               </h3>
               <p className="text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-                While the <strong>Contacts</strong> page is open, Sent Mail auto-syncs silently on load, when you switch back to the tab, and every 30 seconds.
+                While a user has the <strong>Contacts</strong> page open, their own Sent Mail auto-syncs silently on load, when switching back to the tab, and every 30 seconds.
               </p>
               <p className="text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-                For 24/7 background syncing &amp; task deadline emails when all tabs are closed, create a free job on <strong>cron-job.org</strong> (every 1–5 minutes) pointing to:
+                For 24/7 background syncing &amp; task deadline emails when all tabs are closed, create a free job on <strong>cron-job.org</strong> pointing to:
               </p>
               <code className="block overflow-x-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-[12px] text-[var(--text-primary)]">
                 https://crm.millenniumadvisoryservices.com/api/processing/cron?secret=YOUR_WEBHOOK_SECRET
               </code>
               <p className="text-[11.5px] text-[var(--text-muted)]">
-                This runs both due task reminder emails and Gmail Sent Mail contact syncing automatically.
+                This automatically syncs all configured Processing mailboxes and sends due task reminders.
               </p>
             </div>
           </div>

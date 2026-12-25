@@ -190,8 +190,11 @@ export type ProcessingActivityType =
 
 export const processingContacts = pgTable("processing_contacts", {
   id: serial("id").primaryKey(),
+  ownerAdvisorId: integer("owner_advisor_id").references(() => advisors.id, {
+    onDelete: "set null",
+  }),
   fullName: text("full_name").notNull(),
-  email: text("email").notNull().unique(),
+  email: text("email").notNull(),
   phone: text("phone").notNull().default(""),
   applicationType: text("application_type").notNull().default("OTHER"),
   country: text("country").notNull().default(""),

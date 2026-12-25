@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import {
@@ -46,13 +46,21 @@ export async function GET(req: NextRequest) {
         id: processingDocuments.id,
         filePath: processingDocuments.filePath,
         fileName: processingDocuments.fileName,
+        ownerAdvisorId: processingContacts.ownerAdvisorId,
       })
       .from(processingDocuments)
+      .innerJoin(
+        processingContacts,
+        eq(processingDocuments.contactId, processingContacts.id)
+      )
       .where(eq(processingDocuments.id, downloadId))
       .limit(1);
 
     if (!doc || !doc.filePath) {
       return NextResponse.json({ error: "No uploaded file found." }, { status: 404 });
+    }
+    if (auth.advisor.role === "ops" && doc.ownerAdvisorId !== auth.advisor.id) {
+      return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
     try {
       const url = await getSignedProcessingFileUrl(doc.filePath, 3600);
@@ -66,6 +74,20 @@ export async function GET(req: NextRequest) {
   }
 
   const contactId = Number(sp.get("contactId") || 0);
+  const ownerParam = sp.get("ownerAdvisorId");
+
+  const docConditions = [];
+  if (contactId > 0) {
+    docConditions.push(eq(processingDocuments.contactId, contactId));
+  }
+  if (auth.advisor.role === "ops") {
+    docConditions.push(eq(processingContacts.ownerAdvisorId, auth.advisor.id));
+  } else if (ownerParam && ownerParam !== "ALL") {
+    const ownerId = Number(ownerParam);
+    if (Number.isInteger(ownerId) && ownerId > 0) {
+      docConditions.push(eq(processingContacts.ownerAdvisorId, ownerId));
+    }
+  }
 
   const [docs, storage] = await Promise.all([
     db
@@ -92,7 +114,7 @@ export async function GET(req: NextRequest) {
         eq(processingDocuments.contactId, processingContacts.id)
       )
       .leftJoin(advisors, eq(processingDocuments.uploadedByAdvisorId, advisors.id))
-      .where(contactId > 0 ? eq(processingDocuments.contactId, contactId) : undefined)
+      .where(docConditions.length > 0 ? and(...docConditions) : undefined)
       .orderBy(desc(processingDocuments.updatedAt))
       .limit(300),
     getProcessingStorageUsage(),
@@ -173,6 +195,17 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  if (auth.advisor.role === "ops") {
+    const [contact] = await db
+      .select({ ownerAdvisorId: processingContacts.ownerAdvisorId })
+      .from(processingContacts)
+      .where(eq(processingContacts.id, contactId))
+      .limit(1);
+    if (!contact || contact.ownerAdvisorId !== auth.advisor.id) {
+      return NextResponse.json({ error: "Access denied" }, { status: 403 });
+    }
+  }
+
   const [created] = await db
     .insert(processingDocuments)
     .values({
@@ -234,6 +267,16 @@ export async function PATCH(req: NextRequest) {
       .limit(1);
     if (!existing) {
       return NextResponse.json({ error: "Document not found." }, { status: 404 });
+    }
+    if (auth.advisor.role === "ops") {
+      const [contact] = await db
+        .select({ ownerAdvisorId: processingContacts.ownerAdvisorId })
+        .from(processingContacts)
+        .where(eq(processingContacts.id, existing.contactId))
+        .limit(1);
+      if (!contact || contact.ownerAdvisorId !== auth.advisor.id) {
+        return NextResponse.json({ error: "Access denied" }, { status: 403 });
+      }
     }
 
     try {
@@ -299,6 +342,25 @@ export async function PATCH(req: NextRequest) {
   if (parsed.data.status !== undefined) updates.status = parsed.data.status;
   if (parsed.data.expiryDate !== undefined) updates.expiryDate = parsed.data.expiryDate || null;
 
+  if (auth.advisor.role === "ops") {
+    const [existingDoc] = await db
+      .select({ contactId: processingDocuments.contactId })
+      .from(processingDocuments)
+      .where(eq(processingDocuments.id, parsed.data.documentId))
+      .limit(1);
+    if (!existingDoc) {
+      return NextResponse.json({ error: "Document not found." }, { status: 404 });
+    }
+    const [contact] = await db
+      .select({ ownerAdvisorId: processingContacts.ownerAdvisorId })
+      .from(processingContacts)
+      .where(eq(processingContacts.id, existingDoc.contactId))
+      .limit(1);
+    if (!contact || contact.ownerAdvisorId !== auth.advisor.id) {
+      return NextResponse.json({ error: "Access denied" }, { status: 403 });
+    }
+  }
+
   const [updated] = await db
     .update(processingDocuments)
     .set(updates)
@@ -346,6 +408,16 @@ export async function DELETE(req: NextRequest) {
 
   if (!existing) {
     return NextResponse.json({ error: "Document not found." }, { status: 404 });
+  }
+  if (auth.advisor.role === "ops") {
+    const [contact] = await db
+      .select({ ownerAdvisorId: processingContacts.ownerAdvisorId })
+      .from(processingContacts)
+      .where(eq(processingContacts.id, existing.contactId))
+      .limit(1);
+    if (!contact || contact.ownerAdvisorId !== auth.advisor.id) {
+      return NextResponse.json({ error: "Access denied" }, { status: 403 });
+    }
   }
 
   if (existing.filePath) {

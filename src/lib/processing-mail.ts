@@ -10,9 +10,14 @@ import {
   processingTasks,
 } from "@/db/schema";
 
-const MAIL_SETTINGS_KEY = "processing_mail_config";
-const DEFAULT_PROCESSING_EMAIL = "processofficer@millenniumadvisoryservices.com";
+const LEGACY_MAIL_SETTINGS_KEY = "processing_mail_config";
 const INTERNAL_DOMAIN = "millenniumadvisoryservices.com";
+
+export function getMailSettingsKey(ownerAdvisorId?: number | null): string {
+  return ownerAdvisorId && ownerAdvisorId > 0
+    ? `${LEGACY_MAIL_SETTINGS_KEY}:${ownerAdvisorId}`
+    : LEGACY_MAIL_SETTINGS_KEY;
+}
 
 export interface ProcessingMailConfig {
   email: string;
@@ -22,24 +27,32 @@ export interface ProcessingMailConfig {
   lastSyncSummary: string;
 }
 
-export async function getProcessingMailConfig(): Promise<ProcessingMailConfig> {
+export async function getProcessingMailConfig(
+  ownerAdvisorId?: number | null
+): Promise<ProcessingMailConfig> {
+  const key = getMailSettingsKey(ownerAdvisorId);
   const [row] = await db
     .select()
     .from(crmSettings)
-    .where(eq(crmSettings.key, MAIL_SETTINGS_KEY))
+    .where(eq(crmSettings.key, key))
     .limit(1);
 
   const val = (row?.value ?? {}) as Partial<ProcessingMailConfig>;
+
+  // Default mailbox email to that specific advisor's login email when unconfigured
+  let fallbackEmail = "";
+  if (!val.email && ownerAdvisorId && ownerAdvisorId > 0) {
+    const [adv] = await db
+      .select({ email: advisors.email })
+      .from(advisors)
+      .where(eq(advisors.id, ownerAdvisorId))
+      .limit(1);
+    fallbackEmail = adv?.email || "";
+  }
+
   return {
-    email:
-      (val.email || process.env.PROCESSING_GMAIL_USER || DEFAULT_PROCESSING_EMAIL)
-        .trim()
-        .toLowerCase(),
-    appPassword: (
-      val.appPassword ||
-      process.env.PROCESSING_GMAIL_APP_PASSWORD ||
-      ""
-    ).replace(/\s+/g, ""),
+    email: (val.email || fallbackEmail).trim().toLowerCase(),
+    appPassword: (val.appPassword || "").replace(/\s+/g, ""),
     lastSyncedUid: typeof val.lastSyncedUid === "number" ? val.lastSyncedUid : 0,
     lastSyncedAt: typeof val.lastSyncedAt === "string" ? val.lastSyncedAt : null,
     lastSyncSummary:
@@ -48,41 +61,31 @@ export async function getProcessingMailConfig(): Promise<ProcessingMailConfig> {
 }
 
 export async function saveProcessingMailConfig(
-  patch: Partial<ProcessingMailConfig>
+  patch: Partial<ProcessingMailConfig>,
+  ownerAdvisorId?: number | null
 ): Promise<ProcessingMailConfig> {
-  const current = await getProcessingMailConfig();
-  const nextEmail = (patch.email ?? current.email).trim().toLowerCase();
-  const emailChanged = nextEmail !== current.email;
+  const key = getMailSettingsKey(ownerAdvisorId);
+  const current = await getProcessingMailConfig(ownerAdvisorId);
   const next: ProcessingMailConfig = {
-    email: nextEmail,
+    email: (patch.email ?? current.email).trim().toLowerCase(),
     appPassword:
       patch.appPassword !== undefined
         ? patch.appPassword.replace(/\s+/g, "")
         : current.appPassword,
     lastSyncedUid:
-      patch.lastSyncedUid !== undefined
-        ? patch.lastSyncedUid
-        : emailChanged
-        ? 0
-        : current.lastSyncedUid,
+      patch.lastSyncedUid !== undefined ? patch.lastSyncedUid : current.lastSyncedUid,
     lastSyncedAt:
-      patch.lastSyncedAt !== undefined
-        ? patch.lastSyncedAt
-        : emailChanged
-        ? null
-        : current.lastSyncedAt,
+      patch.lastSyncedAt !== undefined ? patch.lastSyncedAt : current.lastSyncedAt,
     lastSyncSummary:
       patch.lastSyncSummary !== undefined
         ? patch.lastSyncSummary
-        : emailChanged
-        ? ""
         : current.lastSyncSummary,
   };
 
   await db
     .insert(crmSettings)
     .values({
-      key: MAIL_SETTINGS_KEY,
+      key,
       value: next as unknown as Record<string, unknown>,
       updatedAt: new Date(),
     })
@@ -102,8 +105,13 @@ export async function sendProcessingEmail(params: {
   subject: string;
   text: string;
   html: string;
+  ownerAdvisorId?: number | null;
 }): Promise<{ ok: boolean; error?: string }> {
-  const config = await getProcessingMailConfig();
+  let config = await getProcessingMailConfig(params.ownerAdvisorId);
+  if ((!config.email || !config.appPassword) && params.ownerAdvisorId) {
+    // Fallback to legacy shared config only if owner hasn't configured their own mailbox yet
+    config = await getProcessingMailConfig(null);
+  }
   if (!config.email || !config.appPassword) {
     return {
       ok: false,
@@ -166,27 +174,31 @@ export interface SyncSentMailResult {
   error?: string;
 }
 
-let sentMailSyncInFlight: Promise<SyncSentMailResult> | null = null;
+const sentMailSyncInFlight = new Map<number, Promise<SyncSentMailResult>>();
 
 /**
- * Connects to Gmail IMAP `[Gmail]/Sent Mail` for processing@millenniumadvisoryservices.com,
+ * Connects to Gmail IMAP `[Gmail]/Sent Mail` for a specific Processing mailbox owner,
  * reads ONLY lightweight headers (envelope + uid — no attachments), auto-adds any new external
- * recipient as a Processing Contact, and logs the sent email in their timeline.
+ * recipient as a Processing Contact owned by that user, and logs the sent email in their timeline.
  */
-export async function syncSentMailContacts(): Promise<SyncSentMailResult> {
-  if (sentMailSyncInFlight) {
-    return sentMailSyncInFlight;
-  }
+export async function syncSentMailContacts(
+  ownerAdvisorId?: number | null
+): Promise<SyncSentMailResult> {
+  const lockKey = ownerAdvisorId && ownerAdvisorId > 0 ? ownerAdvisorId : 0;
+  const existing = sentMailSyncInFlight.get(lockKey);
+  if (existing) return existing;
 
-  sentMailSyncInFlight = runSyncSentMailContacts().finally(() => {
-    sentMailSyncInFlight = null;
+  const promise = runSyncSentMailContacts(ownerAdvisorId ?? null).finally(() => {
+    sentMailSyncInFlight.delete(lockKey);
   });
-
-  return sentMailSyncInFlight;
+  sentMailSyncInFlight.set(lockKey, promise);
+  return promise;
 }
 
-async function runSyncSentMailContacts(): Promise<SyncSentMailResult> {
-  const config = await getProcessingMailConfig();
+async function runSyncSentMailContacts(
+  ownerAdvisorId: number | null
+): Promise<SyncSentMailResult> {
+  const config = await getProcessingMailConfig(ownerAdvisorId);
   if (!config.email || !config.appPassword) {
     return {
       ok: false,
@@ -217,7 +229,6 @@ async function runSyncSentMailContacts(): Promise<SyncSentMailResult> {
   try {
     await client.connect();
 
-    // Find the Sent mailbox
     const mailboxes = await client.list();
     const sentBox =
       mailboxes.find((m) => m.specialUse === "\\Sent") ||
@@ -236,7 +247,6 @@ async function runSyncSentMailContacts(): Promise<SyncSentMailResult> {
           : 0;
 
       if (totalExists > 0) {
-        // First sync: fetch last 60 sent messages; subsequent syncs: only uid > lastSyncedUid
         const range =
           config.lastSyncedUid > 0
             ? `${config.lastSyncedUid + 1}:*`
@@ -267,7 +277,6 @@ async function runSyncSentMailContacts(): Promise<SyncSentMailResult> {
             if (!addr || !addr.includes("@") || seenEmails.has(addr)) continue;
             seenEmails.add(addr);
 
-            // Skip internal company emails & automated no-reply addresses
             if (
               addr.endsWith(`@${INTERNAL_DOMAIN}`) ||
               /^(no-?reply|mailer-daemon|postmaster)@/i.test(addr)
@@ -277,11 +286,15 @@ async function runSyncSentMailContacts(): Promise<SyncSentMailResult> {
 
             const fullName = deriveNameFromEmail(addr, rec.name);
 
-            // Upsert contact by email
+            // Upsert contact strictly within THIS mailbox owner's workspace
+            const ownerCond = ownerAdvisorId
+              ? eq(processingContacts.ownerAdvisorId, ownerAdvisorId)
+              : isNull(processingContacts.ownerAdvisorId);
+
             const [existing] = await db
               .select({ id: processingContacts.id })
               .from(processingContacts)
-              .where(eq(processingContacts.email, addr))
+              .where(and(eq(processingContacts.email, addr), ownerCond))
               .limit(1);
 
             let contactId: number;
@@ -298,6 +311,7 @@ async function runSyncSentMailContacts(): Promise<SyncSentMailResult> {
               const [created] = await db
                 .insert(processingContacts)
                 .values({
+                  ownerAdvisorId,
                   fullName,
                   email: addr,
                   source: "EMAIL_SYNC",
@@ -309,13 +323,12 @@ async function runSyncSentMailContacts(): Promise<SyncSentMailResult> {
               contactsCreated += 1;
             }
 
-            // Log sent email in contact timeline (deduped per contact+messageId)
-            const uniqueActMsgId = `${rawMsgId}::${addr}`;
+            const uniqueActMsgId = `${ownerAdvisorId ?? 0}::${rawMsgId}::${addr}`;
             const inserted = await db
               .insert(processingActivities)
               .values({
                 contactId,
-                advisorId: null,
+                advisorId: ownerAdvisorId,
                 type: "EMAIL_SENT",
                 subject,
                 body: `Sent email from ${config.email}: "${subject}"`,
@@ -343,11 +356,14 @@ async function runSyncSentMailContacts(): Promise<SyncSentMailResult> {
         ? `Synced ${scannedMessages} sent email(s): ${contactsCreated} new contact(s), ${emailsLogged} email(s) logged.`
         : `Checked Sent Mail — up to date (${scannedMessages} new message(s)).`;
 
-    await saveProcessingMailConfig({
-      lastSyncedUid: highestUid,
-      lastSyncedAt: nowIso,
-      lastSyncSummary: summary,
-    });
+    await saveProcessingMailConfig(
+      {
+        lastSyncedUid: highestUid,
+        lastSyncedAt: nowIso,
+        lastSyncSummary: summary,
+      },
+      ownerAdvisorId
+    );
 
     return { ok: true, scannedMessages, contactsCreated, emailsLogged };
   } catch (err) {
@@ -362,6 +378,58 @@ async function runSyncSentMailContacts(): Promise<SyncSentMailResult> {
       error: err instanceof Error ? err.message : "IMAP sync failed.",
     };
   }
+}
+
+/**
+ * Syncs every active Processing (`ops`) team member's individually configured mailbox.
+ */
+export async function syncAllProcessingMailboxes(): Promise<{
+  syncedCount: number;
+  results: Array<{
+    advisorId: number;
+    name: string;
+    email: string;
+    ok: boolean;
+    contactsCreated?: number;
+    emailsLogged?: number;
+    error?: string;
+  }>;
+}> {
+  const opsUsers = await db
+    .select({
+      id: advisors.id,
+      name: advisors.name,
+      email: advisors.email,
+    })
+    .from(advisors)
+    .where(and(eq(advisors.role, "ops"), eq(advisors.active, true)));
+
+  const results: Array<{
+    advisorId: number;
+    name: string;
+    email: string;
+    ok: boolean;
+    contactsCreated?: number;
+    emailsLogged?: number;
+    error?: string;
+  }> = [];
+
+  for (const user of opsUsers) {
+    const cfg = await getProcessingMailConfig(user.id);
+    if (!cfg.email || !cfg.appPassword) continue;
+    const res = await syncSentMailContacts(user.id);
+    results.push({
+      advisorId: user.id,
+      name: user.name,
+      email: cfg.email,
+      ok: res.ok,
+      contactsCreated: res.contactsCreated,
+      emailsLogged: res.emailsLogged,
+      error: res.error,
+    });
+  }
+
+  return { syncedCount: results.length, results };
 }
 
 /**
@@ -381,10 +449,12 @@ export async function processDueTaskReminders(): Promise<{
       description: processingTasks.description,
       deadlineAt: processingTasks.deadlineAt,
       assignedToAdvisorId: processingTasks.assignedToAdvisorId,
+      createdByAdvisorId: processingTasks.createdByAdvisorId,
       notifyEmails: processingTasks.notifyEmails,
       contactId: processingTasks.contactId,
       contactName: processingContacts.fullName,
       contactEmail: processingContacts.email,
+      contactOwnerAdvisorId: processingContacts.ownerAdvisorId,
     })
     .from(processingTasks)
     .leftJoin(
@@ -415,15 +485,16 @@ export async function processDueTaskReminders(): Promise<{
     .from(advisors);
 
   const advisorMap = new Map(allTeam.map((a) => [a.id, a]));
-  const opsEmails = allTeam
-    .filter((a) => a.role === "ops" && a.active)
-    .map((a) => a.email);
-  const mailConfig = await getProcessingMailConfig();
-
   let sent = 0;
   const errors: string[] = [];
 
   for (const task of dueTasks) {
+    const ownerId =
+      task.contactOwnerAdvisorId ??
+      task.assignedToAdvisorId ??
+      task.createdByAdvisorId ??
+      null;
+
     const recipients: string[] = [];
     if (task.notifyEmails.trim()) {
       recipients.push(
@@ -436,12 +507,9 @@ export async function processDueTaskReminders(): Promise<{
     if (task.assignedToAdvisorId) {
       const adv = advisorMap.get(task.assignedToAdvisorId);
       if (adv?.email) recipients.push(adv.email);
-    } else if (opsEmails.length > 0) {
-      recipients.push(...opsEmails);
-    }
-    // Always include the shared processing mailbox as fallback if no ops emails exist yet
-    if (recipients.length === 0 && mailConfig.email) {
-      recipients.push(mailConfig.email);
+    } else if (ownerId) {
+      const ownerAdv = advisorMap.get(ownerId);
+      if (ownerAdv?.email) recipients.push(ownerAdv.email);
     }
 
     const dubaiDeadline = task.deadlineAt.toLocaleString("en-GB", {
@@ -498,6 +566,7 @@ export async function processDueTaskReminders(): Promise<{
       subject,
       text,
       html,
+      ownerAdvisorId: ownerId,
     });
 
     if (res.ok) {
