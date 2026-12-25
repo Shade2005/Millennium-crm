@@ -432,11 +432,29 @@ export async function syncAllProcessingMailboxes(): Promise<{
   return { syncedCount: results.length, results };
 }
 
+let remindersInFlight: Promise<{
+  checked: number;
+  sent: number;
+  errors: string[];
+}> | null = null;
+
 /**
  * Checks pending Processing tasks whose deadline is within the next 30 minutes (or already overdue)
  * and haven't had a reminder email sent yet, then emails the assignee(s).
  */
 export async function processDueTaskReminders(): Promise<{
+  checked: number;
+  sent: number;
+  errors: string[];
+}> {
+  if (remindersInFlight) return remindersInFlight;
+  remindersInFlight = runProcessDueTaskReminders().finally(() => {
+    remindersInFlight = null;
+  });
+  return remindersInFlight;
+}
+
+async function runProcessDueTaskReminders(): Promise<{
   checked: number;
   sent: number;
   errors: string[];

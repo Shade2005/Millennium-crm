@@ -159,7 +159,10 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const result = await syncSentMailContacts(ownerAdvisorId);
+    const [result, reminders] = await Promise.all([
+      syncSentMailContacts(ownerAdvisorId),
+      processDueTaskReminders(),
+    ]);
     if (!result.ok) {
       return NextResponse.json(
         {
@@ -169,11 +172,12 @@ export async function POST(req: NextRequest) {
           scannedMessages: result.scannedMessages,
           contactsCreated: result.contactsCreated,
           emailsLogged: result.emailsLogged,
+          reminders,
         },
         { status: 400 }
       );
     }
-    return NextResponse.json({ ...result, skipped: false, ownerAdvisorId });
+    return NextResponse.json({ ...result, skipped: false, ownerAdvisorId, reminders });
   }
 
   if (action === "check_reminders") {

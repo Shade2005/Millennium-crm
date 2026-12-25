@@ -84,6 +84,50 @@ export default function ProcessingTasksPage() {
     loadAll();
   }, [loadAll]);
 
+  // Automatically check & send due task deadline reminder emails while Tasks page is open
+  useEffect(() => {
+    let active = true;
+    let running = false;
+
+    async function checkReminders() {
+      if (!active || running || document.hidden) return;
+      running = true;
+      try {
+        const res = await fetch("/api/processing/mail", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "check_reminders" }),
+        });
+        if (!res.ok || !active) return;
+        const data = await res.json().catch(() => ({}));
+        if (data.sent > 0) {
+          toast({
+            message: `Sent ${data.sent} due task reminder email(s)`,
+            tone: "success",
+          });
+          await loadAll(true);
+        }
+      } catch {
+        // Silent background check
+      } finally {
+        running = false;
+      }
+    }
+
+    checkReminders();
+    const intervalId = window.setInterval(checkReminders, 30_000);
+    const onVisibility = () => {
+      if (!document.hidden) checkReminders();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [loadAll, toast]);
+
   const filteredTasks = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return tasks;
