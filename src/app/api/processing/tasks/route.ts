@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, eq, or } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import {
@@ -15,42 +15,27 @@ const createTaskSchema = z.object({
   description: z.string().optional().default(""),
   deadlineAt: z.string().min(1, "Deadline date and time is required."),
   contactId: z.number().int().positive().nullable().optional(),
+  contactEmail: z.string().trim().optional().default(""),
+  contactName: z.string().trim().optional().default(""),
   assignedToAdvisorId: z.number().int().positive().nullable().optional(),
   notifyEmails: z.string().optional().default(""),
 });
+
+function deriveNameFromEmail(email: string): string {
+  const local = email.split("@")[0] || "Contact";
+  return local
+    .replace(/[._-]+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .trim();
+}
 
 export async function GET(req: NextRequest) {
   const auth = await requireOpsOrAdmin();
   if (auth.error) return auth.error;
 
   const statusFilter = (req.nextUrl.searchParams.get("status") || "ALL").trim();
-  const ownerParam = req.nextUrl.searchParams.get("ownerAdvisorId");
 
-  const conditions = [];
-  if (statusFilter === "PENDING" || statusFilter === "COMPLETED") {
-    conditions.push(eq(processingTasks.status, statusFilter));
-  }
-  if (auth.advisor.role === "ops") {
-    conditions.push(
-      or(
-        eq(processingContacts.ownerAdvisorId, auth.advisor.id),
-        eq(processingTasks.assignedToAdvisorId, auth.advisor.id),
-        eq(processingTasks.createdByAdvisorId, auth.advisor.id)
-      )!
-    );
-  } else if (ownerParam && ownerParam !== "ALL") {
-    const ownerId = Number(ownerParam);
-    if (Number.isInteger(ownerId) && ownerId > 0) {
-      conditions.push(
-        or(
-          eq(processingContacts.ownerAdvisorId, ownerId),
-          eq(processingTasks.assignedToAdvisorId, ownerId),
-          eq(processingTasks.createdByAdvisorId, ownerId)
-        )!
-      );
-    }
-  }
-
+  // Processing tasks are intentionally synced/shared across both processing@ and processofficer@ (and admins)
   const rows = await db
     .select({
       id: processingTasks.id,
@@ -75,7 +60,11 @@ export async function GET(req: NextRequest) {
       eq(processingTasks.contactId, processingContacts.id)
     )
     .leftJoin(advisors, eq(processingTasks.assignedToAdvisorId, advisors.id))
-    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .where(
+      statusFilter === "PENDING" || statusFilter === "COMPLETED"
+        ? eq(processingTasks.status, statusFilter)
+        : undefined
+    )
     .orderBy(asc(processingTasks.status), asc(processingTasks.deadlineAt))
     .limit(300);
 
@@ -100,14 +89,61 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid deadline date." }, { status: 400 });
   }
 
-  if (parsed.data.contactId && auth.advisor.role === "ops") {
-    const [contact] = await db
-      .select({ ownerAdvisorId: processingContacts.ownerAdvisorId })
+  let linkedContactId: number | null = parsed.data.contactId ?? null;
+  let autoCreatedContact: { id: number; fullName: string; email: string } | null = null;
+
+  // If no contactId was chosen but an email was entered, look it up or auto-create it
+  const rawEmail = (parsed.data.contactEmail || "").trim().toLowerCase();
+  if (!linkedContactId && rawEmail) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+      return NextResponse.json(
+        { error: "Enter a valid email address to create a new contact." },
+        { status: 400 }
+      );
+    }
+
+    const [ownExisting] = await db
+      .select({ id: processingContacts.id })
       .from(processingContacts)
-      .where(eq(processingContacts.id, parsed.data.contactId))
+      .where(
+        and(
+          eq(processingContacts.ownerAdvisorId, auth.advisor.id),
+          eq(processingContacts.email, rawEmail)
+        )
+      )
       .limit(1);
-    if (!contact || contact.ownerAdvisorId !== auth.advisor.id) {
-      return NextResponse.json({ error: "Access denied" }, { status: 403 });
+
+    if (ownExisting) {
+      linkedContactId = ownExisting.id;
+    } else {
+      const fullName =
+        parsed.data.contactName.trim() || deriveNameFromEmail(rawEmail);
+      const [createdContact] = await db
+        .insert(processingContacts)
+        .values({
+          ownerAdvisorId: auth.advisor.id,
+          fullName,
+          email: rawEmail,
+          source: "MANUAL",
+          status: "NEW",
+          createdByAdvisorId: auth.advisor.id,
+        })
+        .returning({
+          id: processingContacts.id,
+          fullName: processingContacts.fullName,
+          email: processingContacts.email,
+        });
+
+      linkedContactId = createdContact.id;
+      autoCreatedContact = createdContact;
+
+      await db.insert(processingActivities).values({
+        contactId: createdContact.id,
+        advisorId: auth.advisor.id,
+        type: "SYSTEM",
+        subject: "Contact created",
+        body: `Auto-created when scheduling task "${parsed.data.title}" (${auth.advisor.name}).`,
+      });
     }
   }
 
@@ -117,10 +153,9 @@ export async function POST(req: NextRequest) {
       title: parsed.data.title,
       description: parsed.data.description,
       deadlineAt: deadlineDate,
-      contactId: parsed.data.contactId ?? null,
-      assignedToAdvisorId:
-        parsed.data.assignedToAdvisorId ??
-        (auth.advisor.role === "ops" ? auth.advisor.id : null),
+      contactId: linkedContactId,
+      // Default to null ("Both Processing Team") so tasks are shared & notify both by default
+      assignedToAdvisorId: parsed.data.assignedToAdvisorId ?? null,
       notifyEmails: parsed.data.notifyEmails.trim(),
       status: "PENDING",
       createdByAdvisorId: auth.advisor.id,
@@ -143,5 +178,8 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  return NextResponse.json({ task: created }, { status: 201 });
+  return NextResponse.json(
+    { task: created, createdContact: autoCreatedContact },
+    { status: 201 }
+  );
 }

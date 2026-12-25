@@ -484,6 +484,9 @@ export async function processDueTaskReminders(): Promise<{
     })
     .from(advisors);
 
+  const opsEmails = allTeam
+    .filter((a) => a.role === "ops" && a.active && a.email)
+    .map((a) => a.email);
   const advisorMap = new Map(allTeam.map((a) => [a.id, a]));
   let sent = 0;
   const errors: string[] = [];
@@ -495,7 +498,12 @@ export async function processDueTaskReminders(): Promise<{
       task.createdByAdvisorId ??
       null;
 
-    const recipients: string[] = [];
+    // Always notify BOTH active ops accounts (processing@ & processofficer@) by default
+    const recipients: string[] = [...opsEmails];
+    if (task.assignedToAdvisorId) {
+      const adv = advisorMap.get(task.assignedToAdvisorId);
+      if (adv?.email) recipients.push(adv.email);
+    }
     if (task.notifyEmails.trim()) {
       recipients.push(
         ...task.notifyEmails
@@ -503,13 +511,6 @@ export async function processDueTaskReminders(): Promise<{
           .map((e) => e.trim())
           .filter(Boolean)
       );
-    }
-    if (task.assignedToAdvisorId) {
-      const adv = advisorMap.get(task.assignedToAdvisorId);
-      if (adv?.email) recipients.push(adv.email);
-    } else if (ownerId) {
-      const ownerAdv = advisorMap.get(ownerId);
-      if (ownerAdv?.email) recipients.push(ownerAdv.email);
     }
 
     const dubaiDeadline = task.deadlineAt.toLocaleString("en-GB", {

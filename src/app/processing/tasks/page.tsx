@@ -53,6 +53,8 @@ export default function ProcessingTasksPage() {
   const [tDesc, setTDesc] = useState("");
   const [tDeadline, setTDeadline] = useState<string | null>(null);
   const [tContactId, setTContactId] = useState<string>("");
+  const [tContactQuery, setTContactQuery] = useState("");
+  const [tContactDropdownOpen, setTContactDropdownOpen] = useState(false);
   const [tAssigneeId, setTAssigneeId] = useState<string>("");
   const [tNotifyEmails, setTNotifyEmails] = useState("");
   const [savingTask, setSavingTask] = useState(false);
@@ -130,9 +132,35 @@ export default function ProcessingTasksPage() {
     }
   }
 
+  const filteredTaskContacts = useMemo(() => {
+    const q = tContactQuery.trim().toLowerCase();
+    if (!q) return contacts.slice(0, 40);
+    return contacts
+      .filter((c) => {
+        const hay = `${c.fullName} ${c.email}`.toLowerCase();
+        return hay.includes(q);
+      })
+      .slice(0, 40);
+  }, [contacts, tContactQuery]);
+
+  const trimmedContactQuery = tContactQuery.trim();
+  const isValidNewContactEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+    trimmedContactQuery.toLowerCase()
+  );
+  const hasExactContactMatch = contacts.some(
+    (c) => c.email.toLowerCase() === trimmedContactQuery.toLowerCase()
+  );
+
   async function handleCreateTask(e: React.FormEvent) {
     e.preventDefault();
     if (!tTitle.trim() || !tDeadline) return;
+    if (!tContactId && trimmedContactQuery && !isValidNewContactEmail) {
+      toast({
+        message: "Pick an existing contact from the dropdown or enter a valid email to create a new one.",
+        tone: "danger",
+      });
+      return;
+    }
     setSavingTask(true);
     try {
       const res = await fetch("/api/processing/tasks", {
@@ -143,6 +171,7 @@ export default function ProcessingTasksPage() {
           description: tDesc.trim(),
           deadlineAt: tDeadline,
           contactId: tContactId ? Number(tContactId) : null,
+          contactEmail: !tContactId && isValidNewContactEmail ? trimmedContactQuery : "",
           assignedToAdvisorId: tAssigneeId ? Number(tAssigneeId) : null,
           notifyEmails: tNotifyEmails.trim(),
         }),
@@ -157,9 +186,16 @@ export default function ProcessingTasksPage() {
       setTDesc("");
       setTDeadline(null);
       setTContactId("");
+      setTContactQuery("");
+      setTContactDropdownOpen(false);
       setTAssigneeId("");
       setTNotifyEmails("");
-      toast({ message: "Task created — email deadline reminder active", tone: "success" });
+      toast({
+        message: data.createdContact
+          ? `Task created & new contact ${data.createdContact.email} added — both processing logins will be notified`
+          : "Task created — synced & notifies both processing logins by default",
+        tone: "success",
+      });
       await loadAll(true);
     } finally {
       setSavingTask(false);
@@ -437,24 +473,98 @@ export default function ProcessingTasksPage() {
                   />
                 </div>
               </div>
-              <div>
+              <div className="relative">
                 <label className="mb-1 block text-[12px] font-medium">
-                  Link to Contact (optional)
+                  Link to Contact (search existing or enter new email)
                 </label>
-                <SelectDropdown
-                  value={tContactId}
-                  onChange={setTContactId}
-                  ariaLabel="Link contact"
-                  size="md"
-                  fullWidth
-                  options={[
-                    { value: "", label: "No linked contact" },
-                    ...contacts.slice(0, 100).map((c) => ({
-                      value: String(c.id),
-                      label: `${c.fullName} (${c.email})`,
-                    })),
-                  ]}
-                />
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={tContactQuery}
+                    onFocus={() => setTContactDropdownOpen(true)}
+                    onBlur={() => window.setTimeout(() => setTContactDropdownOpen(false), 150)}
+                    onChange={(e) => {
+                      setTContactQuery(e.target.value);
+                      setTContactId("");
+                      setTContactDropdownOpen(true);
+                    }}
+                    placeholder="Type name or email (auto-creates if new)..."
+                    className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 pr-8 text-[13px] outline-none focus:border-[var(--brand-blue)]"
+                  />
+                  {(tContactId || tContactQuery) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTContactId("");
+                        setTContactQuery("");
+                      }}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
+                      title="Clear contact"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {tContactDropdownOpen && (
+                  <div className="absolute left-0 right-0 z-30 mt-1 max-h-56 overflow-y-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-1 shadow-xl">
+                    {filteredTaskContacts.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setTContactId(String(c.id));
+                          setTContactQuery(`${c.fullName} (${c.email})`);
+                          setTContactDropdownOpen(false);
+                        }}
+                        className="flex w-full flex-col items-start rounded-lg px-2.5 py-2 text-left hover:bg-[var(--bg-subtle)]"
+                      >
+                        <span className="text-[13px] font-medium text-[var(--text-primary)]">
+                          {c.fullName}
+                        </span>
+                        <span className="text-[11.5px] text-[var(--text-muted)]">
+                          {c.email}
+                        </span>
+                      </button>
+                    ))}
+
+                    {trimmedContactQuery && isValidNewContactEmail && !hasExactContactMatch && (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setTContactId("");
+                          setTContactQuery(trimmedContactQuery);
+                          setTContactDropdownOpen(false);
+                        }}
+                        className="mt-1 flex w-full items-center gap-2 rounded-lg bg-blue-50 px-2.5 py-2 text-left text-[12.5px] font-medium text-blue-700 hover:bg-blue-100"
+                      >
+                        <Plus className="h-3.5 w-3.5 shrink-0" />
+                        <span>Create &amp; link new contact: {trimmedContactQuery}</span>
+                      </button>
+                    )}
+
+                    {filteredTaskContacts.length === 0 &&
+                      (!trimmedContactQuery || !isValidNewContactEmail) && (
+                        <div className="px-3 py-2.5 text-[12px] text-[var(--text-muted)]">
+                          {trimmedContactQuery
+                            ? "No match — enter a full email address to auto-create a new contact."
+                            : "No contacts yet — type an email address to create one."}
+                        </div>
+                      )}
+                  </div>
+                )}
+
+                {tContactId ? (
+                  <p className="mt-1 text-[11px] font-medium text-emerald-700">
+                    Linked to existing contact.
+                  </p>
+                ) : isValidNewContactEmail && !hasExactContactMatch ? (
+                  <p className="mt-1 text-[11px] font-medium text-blue-700">
+                    Will create a new contact for {trimmedContactQuery} and link it to this task.
+                  </p>
+                ) : null}
               </div>
               <div>
                 <label className="mb-1 block text-[12px] font-medium">
@@ -464,9 +574,12 @@ export default function ProcessingTasksPage() {
                   type="text"
                   value={tNotifyEmails}
                   onChange={(e) => setTNotifyEmails(e.target.value)}
-                  placeholder="processofficer@millenniumadvisoryservices.com"
+                  placeholder="Optional extra recipients"
                   className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-[13px]"
                 />
+                <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                  Both <strong>processing@</strong> and <strong>processofficer@</strong> are synced and notified by default.
+                </p>
               </div>
               <div>
                 <label className="mb-1 block text-[12px] font-medium">Notes</label>
