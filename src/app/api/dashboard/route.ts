@@ -75,9 +75,9 @@ export async function GET() {
   const intakeCount = activeLeads.filter((l) => l.stage === "New Lead").length;
   const reviewCount = activeLeads.filter(
     (l) =>
-      l.stage === "Qualified / Assessment" ||
-      l.stage === "Docs & Application" ||
-      l.stage === "Processing / Filed"
+      l.stage === "Retainer Paid" ||
+      l.stage === "Approved / Closed" ||
+      l.stage === "Enrolled / Closed"
   ).length;
   const activeWorkCount = Math.max(0, activeLeads.length - intakeCount - reviewCount);
   const retainersCollectedAed = allLeads.reduce(

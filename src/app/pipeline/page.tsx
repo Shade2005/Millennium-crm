@@ -940,30 +940,30 @@ function PipelineContent() {
               quickFilter !== "HANDOVER" &&
               quickFilter !== "MISSING_DOCS";
 
-            let activeCasesCount = activeInView.length;
-            let intakeInView = activeInView.filter((l) => l.stage === "New Lead").length;
-            let reviewInView = activeInView.filter(
+            let totalCasesCount = filteredLeads.length;
+            let lostCount = filteredLeads.filter((l) => l.stage === "Lost").length;
+            let newCount = activeInView.filter((l) => l.stage === "New Lead").length;
+            let paidCount = activeInView.filter(
               (l) =>
-                l.stage === "Qualified / Assessment" ||
-                l.stage === "Docs & Application" ||
-                l.stage === "Processing / Filed"
+                l.stage === "Retainer Paid" ||
+                l.stage === "Approved / Closed" ||
+                l.stage === "Enrolled / Closed"
             ).length;
 
             if (useServerStageCounts && pipelineSummary?.stageCounts) {
               const sc = pipelineSummary.stageCounts;
-              const serverTotal = Object.values(sc).reduce((sum, n) => sum + n, 0);
-              const serverLost = sc["Lost"] ?? 0;
-              activeCasesCount = Math.max(0, serverTotal - serverLost);
-              intakeInView = sc["New Lead"] ?? 0;
-              reviewInView =
-                (sc["Qualified / Assessment"] ?? 0) +
-                (sc["Docs & Application"] ?? 0) +
-                (sc["Processing / Filed"] ?? 0);
+              totalCasesCount = Object.values(sc).reduce((sum, n) => sum + n, 0);
+              lostCount = sc["Lost"] ?? 0;
+              newCount = sc["New Lead"] ?? 0;
+              paidCount =
+                (sc["Retainer Paid"] ?? 0) +
+                (sc["Approved / Closed"] ?? 0) +
+                (sc["Enrolled / Closed"] ?? 0);
             }
 
-            const activeWorkInView = Math.max(
+            const inProgressCount = Math.max(
               0,
-              activeCasesCount - intakeInView - reviewInView
+              totalCasesCount - lostCount - newCount - paidCount
             );
             const pendingInView = activeInView.reduce(
               (sum, l) => sum + (l.dealValueAed || 0),
@@ -981,10 +981,11 @@ function PipelineContent() {
                 slaCompliancePct={slaCompliancePct}
                 slaOnTimeCount={slaOnTime}
                 slaTotalCount={slaMeasured}
-                activeCasesCount={activeCasesCount}
-                activeWorkCount={activeWorkInView}
-                intakeCount={intakeInView}
-                reviewCount={reviewInView}
+                activeCasesCount={totalCasesCount}
+                activeWorkCount={inProgressCount}
+                intakeCount={newCount}
+                reviewCount={paidCount}
+                lostCount={lostCount}
                 retainersCollectedAed={retainersCollectedAed}
                 pendingAed={pendingInView}
                 activeCasesHref="/tasks"

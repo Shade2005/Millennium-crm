@@ -224,10 +224,15 @@ export default function OverviewPage() {
               slaCompliancePct={dashboard?.kpis.slaCompliancePct ?? 100}
               slaOnTimeCount={dashboard?.kpis.slaMetCount}
               slaTotalCount={dashboard?.kpis.slaEligibleCount}
-              activeCasesCount={dashboard?.kpis.activeLeadsCount ?? 0}
+              activeCasesCount={dashboard?.kpis.totalLeadsCount ?? 0}
               activeWorkCount={dashboard?.kpis.activeWorkCount ?? 0}
               intakeCount={dashboard?.kpis.intakeCount ?? 0}
               reviewCount={dashboard?.kpis.reviewCount ?? 0}
+              lostCount={Math.max(
+                0,
+                (dashboard?.kpis.totalLeadsCount ?? 0) -
+                  (dashboard?.kpis.activeLeadsCount ?? 0)
+              )}
               retainersCollectedAed={dashboard?.kpis.retainersCollectedAed ?? 0}
               pendingAed={dashboard?.kpis.totalPipelineValueAed ?? 0}
               activeCasesHref="/pipeline"

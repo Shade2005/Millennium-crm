@@ -226,6 +226,7 @@ export interface PipelineTelemetryCardsProps {
   activeWorkCount: number;
   intakeCount: number;
   reviewCount: number;
+  lostCount?: number;
   newThisWeekCount?: number;
   retainersCollectedAed: number;
   pendingAed: number;
@@ -250,6 +251,7 @@ export function PipelineTelemetryCards({
   activeWorkCount,
   intakeCount,
   reviewCount,
+  lostCount = 0,
   newThisWeekCount,
   retainersCollectedAed,
   pendingAed,
@@ -294,10 +296,11 @@ export function PipelineTelemetryCards({
     return { x1, y1, x2, y2, stroke, idx: i };
   });
 
-  const segTotal = Math.max(1, activeWorkCount + intakeCount + reviewCount);
+  const segTotal = Math.max(1, activeWorkCount + intakeCount + reviewCount + lostCount);
   const activePct = Math.round((activeWorkCount / segTotal) * 100);
   const intakePct = Math.round((intakeCount / segTotal) * 100);
-  const reviewPct = Math.max(0, 100 - activePct - intakePct);
+  const reviewPct = Math.round((reviewCount / segTotal) * 100);
+  const lostPct = Math.max(0, 100 - activePct - intakePct - reviewPct);
 
   const goalPct =
     retainerGoalAed > 0
@@ -563,27 +566,34 @@ export function PipelineTelemetryCards({
         <div className="space-y-2">
           <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-slate-100 gap-0.5">
             {activePct > 0 && (
-              <div className="h-full rounded-l-full bg-[#2563EB]" style={{ width: `${activePct}%` }} />
+              <div className="h-full bg-[#2563EB]" style={{ width: `${activePct}%` }} />
             )}
             {intakePct > 0 && (
               <div className="h-full bg-[#93C5FD]" style={{ width: `${intakePct}%` }} />
             )}
             {reviewPct > 0 && (
-              <div className="h-full rounded-r-full bg-[#F59E0B]" style={{ width: `${reviewPct}%` }} />
+              <div className="h-full bg-[#F59E0B]" style={{ width: `${reviewPct}%` }} />
+            )}
+            {lostPct > 0 && (
+              <div className="h-full bg-[#F43F5E]" style={{ width: `${lostPct}%` }} />
             )}
           </div>
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] text-[var(--text-secondary)] tabular-nums">
             <span className="inline-flex items-center gap-1">
               <span className="h-2 w-2 rounded-full bg-[#2563EB]" />
-              {activeWorkCount} Active
+              {activeWorkCount} In Progress
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="h-2 w-2 rounded-full bg-[#93C5FD]" />
-              {intakeCount} Intake
+              {intakeCount} New
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="h-2 w-2 rounded-full bg-[#F59E0B]" />
-              {reviewCount} Review
+              {reviewCount} Paid
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-[#F43F5E]" />
+              {lostCount} Lost
             </span>
           </div>
           <div>
