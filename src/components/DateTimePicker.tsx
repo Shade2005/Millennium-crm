@@ -114,17 +114,17 @@ export function DateTimePicker({
     const btn = triggerRef.current;
     if (!btn) return;
     const rect = btn.getBoundingClientRect();
-    const popW = mode === "datetime" ? 312 : 284;
-    const estH = mode === "datetime" ? 410 : 320;
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const openUp = spaceBelow < estH && rect.top > estH;
+    const popW = Math.min(mode === "datetime" ? 312 : 284, window.innerWidth - 16);
+    const estH = mode === "datetime" ? 430 : 330;
+    const margin = 8;
+    const spaceBelow = window.innerHeight - rect.bottom - margin;
+    const spaceAbove = rect.top - margin;
 
     let left = rect.left;
-    left = Math.max(8, Math.min(left, window.innerWidth - popW - 8));
+    left = Math.max(margin, Math.min(left, window.innerWidth - popW - margin));
 
     let offsetLeft = 0;
     let offsetTop = 0;
-    let containerHeight = window.innerHeight;
     const target = targetEl ?? portalTarget;
     if (target && target !== document.body) {
       const style = window.getComputedStyle(target);
@@ -132,16 +132,30 @@ export function DateTimePicker({
         const targetRect = target.getBoundingClientRect();
         offsetLeft = targetRect.left;
         offsetTop = targetRect.top;
-        containerHeight = targetRect.height;
       }
     }
 
+    const maxHeight = Math.max(240, window.innerHeight - margin * 2);
+    const clampedH = Math.min(estH, maxHeight);
+
+    // Prefer below if it fits; otherwise above if it fits; otherwise clamp inside viewport vertically
+    let top: number;
+    if (spaceBelow >= clampedH) {
+      top = rect.bottom + 6;
+    } else if (spaceAbove >= clampedH) {
+      top = rect.top - clampedH - 6;
+    } else {
+      top = Math.max(margin, window.innerHeight - clampedH - margin);
+    }
+    top = Math.max(margin, Math.min(top, window.innerHeight - clampedH - margin));
+
     setPopoverStyle({
       position: "fixed",
-      top: openUp ? undefined : rect.bottom - offsetTop + 6,
-      bottom: openUp ? containerHeight - (rect.top - offsetTop) + 6 : undefined,
+      top: top - offsetTop,
       left: left - offsetLeft,
       width: popW,
+      maxHeight,
+      overflowY: "auto",
       zIndex: 210,
     });
   };
@@ -338,7 +352,7 @@ export function DateTimePicker({
             ref={popoverRef}
             style={popoverStyle}
             onClick={(e) => e.stopPropagation()}
-            className="animate-modal-in overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-3 text-[var(--text-primary)] shadow-2xl"
+            className="animate-modal-in overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-3 text-[var(--text-primary)] shadow-2xl"
           >
             {/* Quick presets for follow-ups */}
             {mode === "datetime" && (
