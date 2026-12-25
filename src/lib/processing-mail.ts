@@ -439,7 +439,7 @@ let remindersInFlight: Promise<{
 }> | null = null;
 
 /**
- * Checks pending Processing tasks whose deadline is within the next 30 minutes (or already overdue)
+ * Checks pending Processing tasks whose deadline is within the next 60 seconds (or already overdue)
  * and haven't had a reminder email sent yet, then emails the assignee(s).
  */
 export async function processDueTaskReminders(): Promise<{
@@ -459,7 +459,7 @@ async function runProcessDueTaskReminders(): Promise<{
   sent: number;
   errors: string[];
 }> {
-  const cutoff = new Date(Date.now() + 30 * 60_000);
+  const cutoff = new Date(Date.now() + 60_000);
   const dueTasks = await db
     .select({
       id: processingTasks.id,
